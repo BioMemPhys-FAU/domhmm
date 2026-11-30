@@ -56,6 +56,23 @@ class TestDomhmm:
                                           sterol_tails=sterol_tails,
                                           tails=tails,
                                           result_plots=True)
+    @pytest.fixture(scope="function")
+    def analysis_no_sterol(self, universe):
+        """
+        Analysis option without sterol in membrane simulation
+        """
+        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
+        membrane_select = "resname DPPC DIPC"
+        sterol_heads = {}
+        sterol_tails = {}
+        return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
+                                          membrane_select=membrane_select,
+                                          leaflet_select="auto",
+                                          heads=heads,
+                                          sterol_heads=sterol_heads,
+                                          sterol_tails=sterol_tails,
+                                          tails=tails,
+                                          result_plots=False)
 
     @pytest.fixture(scope="function")
     def analysis_reuse_hmm_model(self, universe):
@@ -164,6 +181,11 @@ class TestDomhmm:
             assert analysis.results['HMM_Pred']['DPPC'].shape == (302, 100)
             assert analysis.results['HMM_Pred']['DIPC'].shape == (202, 100)
             assert analysis.results['HMM_Pred']['CHOL'].shape == (216, 100)
+        elif test_type == "analysis_no_sterol":
+            assert analysis.results['GMM']['DPPC'].converged_
+            assert analysis.results['GMM']['DIPC'].converged_
+            assert analysis.results['HMM_Pred']['DPPC'].shape == (302, 100)
+            assert analysis.results['HMM_Pred']['DIPC'].shape == (202, 100)
         elif test_type == "analysis_asymmetric":
             for leaflet in range(2):
                 assert analysis.results['GMM']['DPPC'][leaflet].converged_
@@ -185,8 +207,13 @@ class TestDomhmm:
             tmd_lower_coor_xy = np.array([np.mean(bb.positions, axis=0) for bb in analysis.tmd_protein["1"]])
             assert np.allclose(tmd_upper_coor_xy, [[63.04445, 86.886116, 60.87222]], error_tolerance)
             assert np.allclose(tmd_lower_coor_xy, [[63.04445,  86.886116, 60.87222 ]], error_tolerance)
-        assert len(analysis.results['HMM_Pred']) == 3
-        assert analysis.results['HMM_Pred'].keys() == {'DPPC', 'DIPC', 'CHOL'}
+
+        if test_type == "analysis_no_sterol":
+            assert len(analysis.results['HMM_Pred']) == 2
+            assert analysis.results['HMM_Pred'].keys() == {'DPPC', 'DIPC'}
+        else:
+            assert len(analysis.results['HMM_Pred']) == 3
+            assert analysis.results['HMM_Pred'].keys() == {'DPPC', 'DIPC', 'CHOL'}
         assert len(analysis.results['Getis_Ord']) == 4
 
     def test_domhmm_imported(self):
@@ -201,6 +228,13 @@ class TestDomhmm:
         """
         analysis.run(start=0, stop=100)
         self.result_parameter_check(analysis, "analysis")
+
+    def test_run_no_sterols(self, analysis_no_sterol):
+        """
+        Demo run with no sterol in system
+        """
+        analysis_no_sterol.run(start=0, stop=100)
+        self.result_parameter_check(analysis_no_sterol, "analysis_no_sterol")
 
     def test_run_reuse_hmm_model(self, analysis_reuse_hmm_model):
         """
