@@ -265,6 +265,32 @@ class TestDomhmm:
         assert np.allclose(order_parameters_results["SCC_1"], result[1], error_tolerance)
         assert np.allclose(order_parameters_results["CHOL"], result[2], error_tolerance)
 
+    def test_calc_order_parameter_pbc(self, analysis):
+        """
+        S_cc must not change when molecules are broken across periodic boundaries
+        """
+        tails = list(analysis.resid_tails_selection.values()) + list(analysis.sterol_tails_selection.values())
+        whole = [analysis.calc_order_parameter(tail) for tail in tails]
+        analysis.universe.atoms.wrap(compound="atoms")
+        broken = [analysis.calc_order_parameter(tail) for tail in tails]
+        for s_whole, s_broken in zip(whole, broken):
+            assert np.allclose(s_whole, s_broken, atol=1e-5)
+
+    def test_pbc_center(self, universe):
+        """
+        Center of a group that straddles the box edge must match the center of the unwrapped group
+        """
+        box = universe.dimensions
+        po4 = universe.select_atoms("name PO4")
+        edge = po4[np.argmin(po4.positions[:, 0])]
+        group = po4.select_atoms(f"around 10 index {edge.index}", periodic=True) + edge
+        group = group[np.abs(group.positions[:, 2] - edge.position[2]) < 15]
+        d = group.positions - edge.position
+        d -= box[:3] * np.round(d / box[:3])
+        expected = (edge.position + d.mean(axis=0)) % box[:3]
+        center = domhmm.PropertyCalculation.pbc_center(group) % box[:3]
+        assert np.allclose(center[:2], expected[:2], atol=1e-3)
+
     def test_area_per_lipid_vor(self, analysis, apl_results):
         """
         Unit test of calculation of area per lipid function

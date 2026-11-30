@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 import multiprocessing as mp
 import numpy as np
 from hmmlearn.hmm import GaussianHMM
+from MDAnalysis.lib.distances import minimize_vectors
 from scipy.sparse import csr_array
 from scipy.spatial import Voronoi, ConvexHull
 from scipy import stats
@@ -74,6 +75,10 @@ class PropertyCalculation(LeafletAnalysisBase):
         where theta describes the angle between the z-axis of the system and the vector between two subsequent tail
         beads.
 
+        Periodic boundary conditions are handled by applying the minimum image convention to every bond vector,
+        so the result does not depend on whether molecules are whole or broken across the box edges. This is valid
+        as long as no bond is longer than half of the shortest box vector, which always holds for real systems.
+
         Parameters
         ----------
         chain : Selection
@@ -85,25 +90,47 @@ class PropertyCalculation(LeafletAnalysisBase):
             Mean S_cc parameter for the selected chain of each residue
         """
 
-        # Separate the coordinates according to their residue index
-        ridx = np.where( np.abs(np.diff(chain.resids)) > 0)[0] + 1
+        pos = chain.positions
+        resindices = chain.resindices
 
-        pos = np.split(chain.positions, ridx)
+        # Bond vectors between two subsequent tail beads. Vectors spanning two different residues are discarded.
+        vec = np.diff(pos, axis=0)
+        same_residue = np.diff(resindices) == 0
+        vec = vec[same_residue]
 
-        # Calculate the normalized orientation vector between two subsequent tail beads
-        vec = [np.diff(pos_i, axis=0) for pos_i in pos]
+        # Minimum image convention (supports orthorhombic and triclinic boxes)
+        box = chain.dimensions
+        if box is not None and np.all(box[:3] > 0):
+            vec = minimize_vectors(vec, box)
 
-        vec_norm = [np.sqrt((vec_i ** 2).sum(axis=-1)) for vec_i in vec]
-
-        vec = [vec_i / vec_norm_i.reshape(-1, 1) for vec_i, vec_norm_i in zip(vec, vec_norm)]
+        # Normalize and take the z-component (z-axis as membrane normal); take care of the machine precision
         # TODO z axis multiplication inside. It needs to be changed in future work
-        # Choose the z-axis as membrane normal and take care of the machine precision
-        dot_prod = [np.clip(vec_i[:, 2], -1., 1.) for vec_i in vec]
+        vec_norm = np.linalg.norm(vec, axis=1)
+        cos_theta = np.clip(vec[:, 2] / vec_norm, -1., 1.)
+        p2 = 0.5 * (3 * cos_theta ** 2 - 1)
 
-        # Calculate the order parameter
-        s_cc = np.array([np.mean(0.5 * (3 * dot ** 2 - 1)) for dot in dot_prod])
+        # Average per residue, keeping the order in which residues appear in the selection
+        res_id_per_atom = np.concatenate(([0], np.cumsum(np.diff(resindices) != 0)))
+        n_res = res_id_per_atom[-1] + 1 if len(res_id_per_atom) else 0
+        res_id_per_vec = res_id_per_atom[1:][same_residue]
+        counts = np.bincount(res_id_per_vec, minlength=n_res)
+        sums = np.bincount(res_id_per_vec, weights=p2, minlength=n_res)
+        s_cc = sums / counts
 
         return s_cc
+
+    @staticmethod
+    def pbc_center(atomgroup):
+        """
+        Geometric center of an AtomGroup that is robust against molecules broken across periodic boundaries.
+        """
+        pos = atomgroup.positions
+        box = atomgroup.dimensions
+        if len(pos) < 2 or box is None or not np.all(box[:3] > 0):
+            return pos.mean(axis=0)
+        steps = minimize_vectors(np.diff(pos, axis=0), box)
+        whole = np.vstack((pos[:1], pos[0] + np.cumsum(steps, axis=0)))
+        return whole.mean(axis=0)
 
     def order_parameter(self):
         """
@@ -140,7 +167,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         boxdim : numpy.ndarray
             Length of box vectors in all directions
         frac : float
-            Fraction of box length in x and y outside the unit cell considered for Voronoi calculation 
+            Fraction of box length in x and y outside the unit cell considered for Voronoi calculation
 
         Returns
         -------
@@ -333,18 +360,18 @@ class PropertyCalculation(LeafletAnalysisBase):
         # upper_coor_xy = self.leaflet_selection[str(0)].positions
         upper_mask = ~np.isin(self.leaflet_selection["0"].resids, flat_sterol_ids)
         upper_coor_xy = self.leaflet_selection["0"][upper_mask].positions
-        uidx = uidx[upper_mask] 
+        uidx = uidx[upper_mask]
         # lower_coor_xy = self.leaflet_selection[str(1)].positions
         lower_mask = ~np.isin(self.leaflet_selection["1"].resids, flat_sterol_ids)
         lower_coor_xy = self.leaflet_selection["1"][lower_mask].positions
         lidx = lidx[lower_mask]
         # Check Transmembrane domain existence
         if self.tmd_protein is not None:
-            tmd_upper_coor_xy = np.array([np.mean(bb.positions, axis=0) for bb in self.tmd_protein["0"]])
+            tmd_upper_coor_xy = np.array([self.pbc_center(bb) for bb in self.tmd_protein["0"]])
             # Check if dimension of coordinates is same in both array
             if tmd_upper_coor_xy.shape[1] == upper_coor_xy.shape[1]:
                 upper_coor_xy = np.append(upper_coor_xy, tmd_upper_coor_xy, axis=0)
-            tmd_lower_coor_xy = np.array([np.mean(bb.positions, axis=0) for bb in self.tmd_protein["1"]])
+            tmd_lower_coor_xy = np.array([self.pbc_center(bb) for bb in self.tmd_protein["1"]])
             # Check if dimension of coordinates is same in both array
             if tmd_lower_coor_xy.shape[1] == lower_coor_xy.shape[1]:
                 lower_coor_xy = np.append(lower_coor_xy, tmd_lower_coor_xy, axis=0)
