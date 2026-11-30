@@ -109,6 +109,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         """
         Calculation of scc order parameter for each chain of each residue.
         """
+        flat_sterol_idx = []
         # Iterate over each tail with chain id
         for chain, tail in self.resid_tails_selection.items():
             # SCC calculation
