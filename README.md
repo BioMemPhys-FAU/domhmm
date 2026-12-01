@@ -141,6 +141,21 @@ pytest --pyargs domhmm
 Usage
 --------------
 
+### Input requirements
+
+DomHMM assumes that the membrane is a **planar bilayer whose normal is parallel to the z-axis** of the simulation box. Leaflets are assigned by their position along z (leaflet `0` is the upper leaflet, leaflet `1` the lower one), the S<sub>CC</sub> order parameters are calculated with respect to the z-axis, and the area per lipid is obtained from a Voronoi tessellation in the xy-plane. Curved membranes such as vesicles or buckled bilayers are not supported.
+
+Before running DomHMM, we recommend making all molecules whole and centering the membrane in the box. With GROMACS, this can be done with
+
+```
+gmx trjconv -f traj_comp.xtc -s topol.tpr -n membrane.ndx -o traj_centered.xtc -pbc mol -center
+```
+
+- `membrane.ndx` is an index file containing a group with all membrane molecules (e.g., created with `gmx make_ndx`).
+- When prompted, select the membrane group for centering and `System` for the output, so that the number of atoms in the output trajectory matches `topol.tpr`.
+- `-pbc mol` makes all molecules whole and `-center` places the center of the membrane in the center of the box.
+- Use `traj_centered.xtc` together with `topol.tpr` to create the MDAnalysis universe.
+
 ### Example Script
 You can use the DomHMM library like in this example script
 ```

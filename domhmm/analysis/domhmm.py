@@ -1636,6 +1636,11 @@ class PropertyCalculation(LeafletAnalysisBase):
 
         """
 
+        # Row slicing of scipy sparse arrays is very slow inside the merge loops below. The matrix is small
+        # (n_lipids x n_lipids per leaflet), so a dense copy is cheap and gives identical results.
+        if hasattr(weight_matrix_f, "toarray"):
+            weight_matrix_f = weight_matrix_f.toarray()
+
         # Merge iteratively clusters
         n_clusters_old = np.inf
         n_clusters_new = np.sum(core_lipids)

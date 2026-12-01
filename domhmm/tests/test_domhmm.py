@@ -83,7 +83,8 @@ class TestDomhmm:
         test_dir = os.path.dirname(__file__)
         with open(os.path.join(test_dir, "data/symmetric_hmm.pickle"), "rb") as f:
             trained_hmm = pickle.load(f)
-        mock_tmd_protein_list = [{"0": "resid 1:3", "1": "resid 1:3"}]
+        # Compact mock TMDs (three head group beads of one upper and one lower lipid), as recommended in the docs
+        mock_tmd_protein_list = [{"0": "resid 1 and name NC3 PO4 GL1", "1": "resid 361 and name NC3 PO4 GL1"}]
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                           leaflet_kwargs={"select": "name PO4", "pbc": True},
                                           membrane_select=membrane_select,
@@ -203,10 +204,10 @@ class TestDomhmm:
             _ = analysis.universe.trajectory[0]
             assert analysis.tmd_protein.keys() == {'0', '1'}
             # Calculate center of geometry of three backbone atoms for both leaflets
-            tmd_upper_coor_xy = np.array([np.mean(bb.positions, axis=0) for bb in analysis.tmd_protein["0"]])
-            tmd_lower_coor_xy = np.array([np.mean(bb.positions, axis=0) for bb in analysis.tmd_protein["1"]])
-            assert np.allclose(tmd_upper_coor_xy, [[63.04445, 86.886116, 60.87222]], error_tolerance)
-            assert np.allclose(tmd_lower_coor_xy, [[63.04445,  86.886116, 60.87222 ]], error_tolerance)
+            tmd_upper_coor_xy = np.array([analysis.pbc_center(bb) for bb in analysis.tmd_protein["0"]])
+            tmd_lower_coor_xy = np.array([analysis.pbc_center(bb) for bb in analysis.tmd_protein["1"]])
+            assert np.allclose(tmd_upper_coor_xy, [[78.333336, 104.46667, 75.333336]], atol=error_tolerance, rtol=0)
+            assert np.allclose(tmd_lower_coor_xy, [[81.066666, 76.9, 24.433332]], atol=error_tolerance, rtol=0)
 
         if test_type == "analysis_no_sterol":
             assert len(analysis.results['HMM_Pred']) == 2
@@ -261,9 +262,9 @@ class TestDomhmm:
         for i, (resname, tail) in enumerate(analysis.sterol_tails_selection.items()):
             s_cc = analysis.calc_order_parameter(tail)
             result.append(s_cc)
-        assert np.allclose(order_parameters_results["SCC_0"], result[0], error_tolerance)
-        assert np.allclose(order_parameters_results["SCC_1"], result[1], error_tolerance)
-        assert np.allclose(order_parameters_results["CHOL"], result[2], error_tolerance)
+        assert np.allclose(order_parameters_results["SCC_0"], result[0], atol=error_tolerance, rtol=0)
+        assert np.allclose(order_parameters_results["SCC_1"], result[1], atol=error_tolerance, rtol=0)
+        assert np.allclose(order_parameters_results["CHOL"], result[2], atol=error_tolerance, rtol=0)
 
     def test_calc_order_parameter_pbc(self, analysis):
         """
@@ -304,12 +305,12 @@ class TestDomhmm:
                                                                           frac=analysis.frac)
         lower_vor, lower_apl, lower_pbc_idx = analysis.area_per_lipid_vor(coor_xy=lower_coor_xy, boxdim=boxdim,
                                                                           frac=analysis.frac)
-        assert np.allclose(apl_results["test_upper_vor"].points, upper_vor.points, error_tolerance)
-        assert np.allclose(apl_results["test_upper_apl"], upper_apl, error_tolerance)
-        assert np.allclose(apl_results["test_upper_pbc_idx"], upper_pbc_idx, error_tolerance)
-        assert np.allclose(apl_results["test_lower_vor"].points, lower_vor.points, error_tolerance)
-        assert np.allclose(apl_results["test_lower_apl"], lower_apl, error_tolerance)
-        assert np.allclose(apl_results["test_lower_pbc_idx"], lower_pbc_idx, error_tolerance)
+        assert np.allclose(apl_results["test_upper_vor"].points, upper_vor.points, atol=error_tolerance, rtol=0)
+        assert np.allclose(apl_results["test_upper_apl"], upper_apl, atol=error_tolerance, rtol=0)
+        assert np.allclose(apl_results["test_upper_pbc_idx"], upper_pbc_idx, atol=error_tolerance, rtol=0)
+        assert np.allclose(apl_results["test_lower_vor"].points, lower_vor.points, atol=error_tolerance, rtol=0)
+        assert np.allclose(apl_results["test_lower_apl"], lower_apl, atol=error_tolerance, rtol=0)
+        assert np.allclose(apl_results["test_lower_pbc_idx"], lower_pbc_idx, atol=error_tolerance, rtol=0)
 
     def test_weight_matrix(self, analysis, apl_results, weight_results):
         """
@@ -323,5 +324,5 @@ class TestDomhmm:
                                               coor_xy=upper_coor_xy)
         lower_weight = analysis.weight_matrix(apl_results["test_lower_vor"], pbc_idx=apl_results["test_lower_pbc_idx"],
                                               coor_xy=lower_coor_xy)
-        assert np.allclose(weight_results["test_upper_weight"], upper_weight, error_tolerance)
-        assert np.allclose(weight_results["test_lower_weight"], lower_weight, error_tolerance)
+        assert np.allclose(weight_results["test_upper_weight"], upper_weight, atol=error_tolerance, rtol=0)
+        assert np.allclose(weight_results["test_lower_weight"], lower_weight, atol=error_tolerance, rtol=0)

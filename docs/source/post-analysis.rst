@@ -51,7 +51,7 @@ Here is an example of it.
     Parameters array (second array) is kept in order of ``[[apl_1, scc_1_1, scc_1_2],[apl_2, scc_2_1, scc_2_2], ...]``. (apl = Area per Lipid, scc__x= Scc Order Parameter of tail x )
 
 .. note::
-    The leaflet assignment array (third array) consists of 0s and 1s where 0 means exoplasmic leaflet and 1 means endoplasmic leaflet. Rows represent residues which are in some order with residue IDs from the first array and columns represent frames.
+    The leaflet assignment array (third array) consists of 0s and 1s where 0 means exoplasmic leaflet (larger z) and 1 means cytoplasmic leaflet. Sterols that are lying flat in the membrane (and are therefore excluded) are marked with -1. Whether the upper leaflet is the exoplasmic or the cytoplasmic one depends on how the simulation system was built. Rows represent residues which are in some order with residue IDs from the first array and columns represent frames.
 
 .. note::
     Names of lipids and sterols are the same names that users gave in tails and heads parameters.

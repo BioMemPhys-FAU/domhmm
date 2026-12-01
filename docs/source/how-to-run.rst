@@ -6,6 +6,30 @@ This section explains how to configure and run DomHMM with several different opt
 .. note::
     In the project's ``/example`` directory, you can find real-life examples of DomHMM.
 
+.. _preparing-your-simulation:
+
+Preparing Your Simulation
+-------------------------
+
+DomHMM assumes that the membrane is a **planar bilayer whose normal is parallel to the z-axis** of the simulation box:
+
+* Leaflets are assigned by their position along z (leaflet ``0`` is the upper leaflet, leaflet ``1`` the lower one).
+* The :math:`S_{CC}` order parameters are calculated with respect to the z-axis.
+* The area per lipid is obtained from a Voronoi tessellation of the head group positions in the xy-plane.
+
+Curved membranes such as vesicles or buckled bilayers are therefore not supported.
+
+Before running DomHMM, we recommend making all molecules whole and centering the membrane in the box. With GROMACS, this can be done with
+
+.. code-block:: bash
+
+    gmx trjconv -f traj_comp.xtc -s topol.tpr -n membrane.ndx -o traj_centered.xtc -pbc mol -center
+
+* ``membrane.ndx`` is an index file containing a group with all membrane molecules (e.g., created with ``gmx make_ndx``).
+* When prompted, select the membrane group for centering and ``System`` for the output, so that the number of atoms in the output trajectory matches ``topol.tpr``.
+* ``-pbc mol`` makes all molecules whole and ``-center`` places the center of the membrane in the center of the box.
+* Use ``traj_centered.xtc`` together with ``topol.tpr`` to create the MDAnalysis universe (see below).
+
 Running DomHMM
 --------------
 
@@ -50,16 +74,21 @@ Let's dive into each parameter's details.
 
 * ``leaflet_select`` argument is a selection option for lipids which can be a list of atom groups, a list of string queries, or automatic via LeafletFinder. In automatic option, lipid head groups from ``heads`` parameter will be used for leaflet identification or user can setup with ``leaflet_kwargs`` optional parameter.
 
+Throughout DomHMM, leaflet ``"0"`` (or ``0``) is the **upper (exoplasmic)** leaflet and leaflet ``"1"`` (or ``1``) is the **lower (cytoplasmic)** leaflet, i.e. leaflet ``0`` has the larger position along the z-axis. With ``leaflet_select="auto"``, the two groups found by LeafletFinder are sorted by their mean z-position (taking periodic boundary conditions into account), so the labels do not depend on the order of the lipids in the topology. This requires a planar bilayer with its normal along the z-axis. When providing the leaflets manually, give the upper leaflet first; DomHMM logs a warning if the first entry lies below the second one.
+
 .. code-block::
 
-    # List of atom groups
-    lower_leaflet = universe.select_atoms("lower leaflet lipids query")
+    # List of atom groups (upper leaflet first)
     upper_leaflet = universe.select_atoms("upper leaflet lipids query")
-    leaflet_select = [lower_leaflet, upper_leaflet]
-    # List of query strings
-    leaflet_select = ["lower leaflet lipids query", "upper leaflet lipids query"]
+    lower_leaflet = universe.select_atoms("lower leaflet lipids query")
+    leaflet_select = [upper_leaflet, lower_leaflet]
+    # List of query strings (upper leaflet first)
+    leaflet_select = ["upper leaflet lipids query", "lower leaflet lipids query"]
     # Leave leaflet detection to DomHMM via LeafletFinder
     leaflet_select = "auto"
+
+.. note::
+    The automatic assignment relies on MDAnalysis' ``LeafletFinder``, which requires exactly two separated, connected groups of head groups. It can fail or give wrong assignments for membranes with pores, strongly undulating membranes, lipids undergoing flip-flop, or an unsuitable ``cutoff`` in ``leaflet_kwargs``. DomHMM raises an error if LeafletFinder does not find exactly two groups, and logs a warning if head groups lie on the wrong side of the bilayer midplane. In such cases, adjust ``leaflet_kwargs`` or provide the leaflets manually. Curved systems such as vesicles are not supported by the automatic assignment.
 
 * ``heads`` parameter requires lipids head groups. For atomistic simulations, the head molecules' center atom can be entered.
 
@@ -140,11 +169,11 @@ Verbose option for debugging. It shows which steps are done in the analysis.
 
 * ``lipid_leaflet_rate``
 
-The frame rate for checking lipids leaflet assignments via LeafletFinder. In the default option, it is equal to 0 which means leaflet assignment is only done at the beginning of the analysis.
+The frame rate for checking lipids leaflet assignments via LeafletFinder. In the default option, it is ``None`` which means leaflet assignment is only done at the beginning of the analysis.
 
 * ``sterol_leaflet_rate``
 
-The frame rate for checking sterols leaflet assignments via LeafletFinder. In the default option, it is equal to 1 which means sterols leaflet assignment will be calculated in every time frame to capture flip-flops.
+The frame rate for checking sterols leaflet assignments (based on the minimum distance of each sterol head group to the head groups of each leaflet). In the default option, it is equal to 1 which means sterols leaflet assignment will be calculated in every time frame to capture flip-flops.
 
 * ``gmm_kwargs``
 
@@ -200,9 +229,9 @@ Transmembrane domain (TMD) protein list to include area per lipid calculation. T
 
 .. code-block::
 
-    # Selecting three backbone atoms that are touching the exoplasmic leaflet
+    # Selecting three backbone atoms that are touching the upper leaflet ("0")
     upBB = uni.select_atoms('name BB')[0:3]
-    # Selecting three backbone atoms that are touching the endoplasmic leaflet
+    # Selecting three backbone atoms that are touching the lower leaflet ("1")
     loBB = uni.select_atoms('name BB')[-3:]
     # List can be expended with multiple dictionary objects as in more than one TMD protein scenario.
     tmd_protein_list = [{"0": upBB, "1": loBB}]
