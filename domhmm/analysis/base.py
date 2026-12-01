@@ -66,6 +66,8 @@ class LeafletAnalysisBase(AnalysisBase):
         Frame rate for checking sterols leaflet assignments via LeafletFinder
     asymmetric_membrane: bool
         Asymmetric membrane option to train models by separated data w.r.t. leaflets
+    use_average_getis_ord: bool
+        If True, use the classical Getis Ord statistic, else use the scheme proposed by Trollmann & Böckmann (2024)
     verbose: bool
         Debug option to print step progress, warnings and errors
     result_plots: bool
@@ -123,6 +125,7 @@ class LeafletAnalysisBase(AnalysisBase):
             sterol_leaflet_rate: int = 1,
             asymmetric_membrane: bool = False,
             verbose: bool = False,
+            use_average_getis_ord = False,
             result_plots: bool = False,
             trained_hmms: Dict[str, Any] = {},
             n_init_hmm: int = 2,
@@ -156,6 +159,7 @@ class LeafletAnalysisBase(AnalysisBase):
         self.result_plots = result_plots
         self.tmd_protein = None
         self.n_init_hmm = n_init_hmm
+        self.use_average_getis_ord = use_average_getis_ord
         self.do_clustering = do_clustering
         self.parallel_clustering = parallel_clustering
 

@@ -1166,6 +1166,47 @@ class PropertyCalculation(LeafletAnalysisBase):
 
 
     # ------------------------------ GETIS-ORD STATISTIC ------------------------------------------------------------- #
+    @staticmethod
+    def calc_getis_ord(weight_matrix, order_states, use_average):
+
+        """
+        Calculation of the Getis Ord statistic. The function distinguish between the "classic" Getis-Ord statistic
+        as used by Park & Im (10.1021/acs.jctc.8b00828, 2019) and the modification proposed by Trollmann & Böckmann 
+        (10.1016/bs.mie.2024.03.006, 2024).
+
+        weight_matrix : numpy.ndarray
+            Weights from the Voronoi Tesselation
+        order_states : numpy.ndarray
+            Average Scc order parameters for each considered lipid
+        use_average : bool
+            True : Use "classic" Getis-Ord, False: Use modification
+        """
+
+        n = weight_matrix.shape[0]
+
+        w_star_i = np.sum(weight_matrix, axis=-1)  # + w_ii
+        s_star_1i = np.sum(weight_matrix.power(2), axis=-1)  # + w_ii**2
+
+        # Empirical standard deviation over all order states in the leaflet
+        s = np.std(order_states, ddof=1)
+
+        # Employ matrix-vector multiplication
+        so = weight_matrix @ order_states
+
+        # Calculate the nominator for G*i
+        if use_average == True:
+            nom = so - w_star_i * np.mean(order_states)
+        else:
+            #Use the modification from Trollmann & Böckmann
+            nom = so - w_star_i * 0.5
+
+        # Calculate the denominator for G*i
+        denom = s * np.sqrt((n * s_star_1i - w_star_i ** 2) / (n - 1))
+
+        g_star = nom / denom
+
+        return g_star
+    
     def getis_ord(self):
         """
         Calculates Getis-Ord statistic for identification model
@@ -1192,6 +1233,8 @@ class PropertyCalculation(LeafletAnalysisBase):
                 Weight matrix for all lipid in a leaflet at current time step
             leaflet : int
                 0 = upper leaflet, 1 = lower leafet
+            use_average : bool
+                False = use 0.5 for nominator, True = use average order parameter for nominator
 
             Returns
             -------
@@ -1226,22 +1269,11 @@ class PropertyCalculation(LeafletAnalysisBase):
             # Parameters for the Getis-Ord statistic
             w_ii = np.sum(weight_matrix, axis=-1) / nneighbor  # Self-influence!
             weight_matrix[range(n), range(n)] = w_ii
-            w_star_i = np.sum(weight_matrix, axis=-1)  # + w_ii
-            s_star_1i = np.sum(weight_matrix.power(2), axis=-1)  # + w_ii**2
 
-            # Empirical standard deviation over all order states in the leaflet
-            s = np.std(order_states, ddof=1)
+            g_star = calc_getis_ord(weight_matrix = weight_matrix,
+                                    order_states = order_states,
+                                    use_average = self.use_averag_getis_ord)
 
-            # Employ matrix-vector multiplication
-            so = weight_matrix @ order_states
-
-            # Calculate the nominator for G*i
-            nom = so - w_star_i * 0.5
-
-            # Calculate the denominator for G*i
-            denom = s * np.sqrt((n * s_star_1i - w_star_i ** 2) / (n - 1))
-
-            g_star = nom / denom
 
             assert not np.any(nneighbor < 1), "Lipid found without a neighbor!"
 
