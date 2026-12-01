@@ -347,6 +347,11 @@ class PropertyCalculation(LeafletAnalysisBase):
         if self.leaflet_selection["0"].select_atoms("group leaf1", leaf1=self.leaflet_selection["1"]):
             raise ValueError("Atoms in both leaflets !")
 
+        # Residue indices of the current leaflet assignment. They are needed in every frame, also in frames without a
+        # leaflet update (sterol_leaflet_rate or lipid_leaflet_rate > 1).
+        uidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
+        lidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
+
         # ------------------------------ Order parameter ------------------------------------------------------------- #
         flat_sterol_idx = self.order_parameter()
         flat_sterol_ids = [self.index_resid_map[idx] for idx in flat_sterol_idx]

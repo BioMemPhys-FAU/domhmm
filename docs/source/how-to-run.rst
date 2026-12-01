@@ -30,6 +30,9 @@ Before running DomHMM, we recommend making all molecules whole and centering the
 * ``-pbc mol`` makes all molecules whole and ``-center`` places the center of the membrane in the center of the box.
 * Use ``traj_centered.xtc`` together with ``topol.tpr`` to create the MDAnalysis universe (see below).
 
+.. important::
+    Please also read :doc:`limitations` before running an analysis. Violating these assumptions can silently lead to wrong results.
+
 Running DomHMM
 --------------
 
@@ -49,7 +52,9 @@ Then it can be run as
 
 .. code-block::
 
-    model.run(start=start_frame, end=end_frame, step=step)
+    model.run(start=start_frame, stop=stop_frame, step=step)
+
+``start``, ``stop`` and ``step`` are the standard arguments of MDAnalysis' ``AnalysisBase.run()``. ``stop`` is exclusive, i.e. ``model.run(start=0, stop=100)`` analyses frames 0 to 99.
 
 
 Main Parameters
@@ -76,27 +81,29 @@ Let's dive into each parameter's details.
 
 Throughout DomHMM, leaflet ``"0"`` (or ``0``) is the **upper (exoplasmic)** leaflet and leaflet ``"1"`` (or ``1``) is the **lower (cytoplasmic)** leaflet, i.e. leaflet ``0`` has the larger position along the z-axis. With ``leaflet_select="auto"``, the two groups found by LeafletFinder are sorted by their mean z-position (taking periodic boundary conditions into account), so the labels do not depend on the order of the lipids in the topology. This requires a planar bilayer with its normal along the z-axis. When providing the leaflets manually, give the upper leaflet first; DomHMM logs a warning if the first entry lies below the second one.
 
+Manual leaflet selections must contain **only the head group atoms** defined in ``heads`` (one atom per lipid, without sterols). Sterols are always assigned automatically.
+
 .. code-block::
 
-    # List of atom groups (upper leaflet first)
-    upper_leaflet = universe.select_atoms("upper leaflet lipids query")
-    lower_leaflet = universe.select_atoms("lower leaflet lipids query")
+    # List of atom groups (upper leaflet first, head group atoms only)
+    upper_leaflet = universe.select_atoms("name PO4 and resid 1:252")
+    lower_leaflet = universe.select_atoms("name PO4 and resid 361:612")
     leaflet_select = [upper_leaflet, lower_leaflet]
-    # List of query strings (upper leaflet first)
-    leaflet_select = ["upper leaflet lipids query", "lower leaflet lipids query"]
+    # List of query strings (upper leaflet first, head group atoms only)
+    leaflet_select = ["name PO4 and resid 1:252", "name PO4 and resid 361:612"]
     # Leave leaflet detection to DomHMM via LeafletFinder
     leaflet_select = "auto"
 
 .. note::
     The automatic assignment relies on MDAnalysis' ``LeafletFinder``, which requires exactly two separated, connected groups of head groups. It can fail or give wrong assignments for membranes with pores, strongly undulating membranes, lipids undergoing flip-flop, or an unsuitable ``cutoff`` in ``leaflet_kwargs``. DomHMM raises an error if LeafletFinder does not find exactly two groups, and logs a warning if head groups lie on the wrong side of the bilayer midplane. In such cases, adjust ``leaflet_kwargs`` or provide the leaflets manually. Curved systems such as vesicles are not supported by the automatic assignment.
 
-* ``heads`` parameter requires lipids head groups. For atomistic simulations, the head molecules' center atom can be entered.
+* ``heads`` parameter requires lipids head groups. It must select **exactly one atom per lipid** (e.g., the phosphate bead ``PO4`` in Martini or the phosphorus atom ``P`` in CHARMM36), whose position represents the lipid in the area per lipid calculation.
 
 .. code-block::
 
     heads = {"DPPC": "PO4", "DIPC": "PO4"}
 
-* ``sterol_heads`` parameter requires sterol head groups. For atomistic simulations, the head molecules' center atom can be entered.
+* ``sterol_heads`` parameter requires sterol head groups. It must select **exactly one atom per sterol** (e.g., ``ROH`` in Martini or ``O3`` in CHARMM36).
 
 .. code-block::
 
@@ -169,11 +176,11 @@ Verbose option for debugging. It shows which steps are done in the analysis.
 
 * ``lipid_leaflet_rate``
 
-The frame rate for checking lipids leaflet assignments via LeafletFinder. In the default option, it is ``None`` which means leaflet assignment is only done at the beginning of the analysis.
+Interval (in analysed frames) at which the leaflet assignment of all lipids and sterols is updated via LeafletFinder. It must be ``None`` or a positive integer. In the default option, it is ``None`` which means the lipid leaflet assignment is only done once, when ``PropertyCalculation`` is created. With ``lipid_leaflet_rate=10``, the assignment is updated every 10th analysed frame and kept in between. Analysed frames are counted after ``start`` and ``step`` of ``model.run()`` are applied.
 
 * ``sterol_leaflet_rate``
 
-The frame rate for checking sterols leaflet assignments (based on the minimum distance of each sterol head group to the head groups of each leaflet). In the default option, it is equal to 1 which means sterols leaflet assignment will be calculated in every time frame to capture flip-flops.
+Interval (in analysed frames) at which the leaflet assignment of sterols is updated, based on the minimum distance of each sterol head group to the head groups of each leaflet. It must be a positive integer. In the default option, it is equal to 1 which means the sterol leaflet assignment is updated in every analysed frame to capture flip-flops. With ``sterol_leaflet_rate=5``, it is updated every 5th analysed frame and kept in between.
 
 * ``gmm_kwargs``
 
