@@ -2,9 +2,11 @@
 Unit and regression test for the domhmm package.
 """
 
+import logging
 import os
 
 import MDAnalysis as mda
+import numpy as np
 import pytest
 
 from ..analysis import base
@@ -318,6 +320,115 @@ class TestBase:
         assert leaflet_selection.keys() == {'0', '1'}
         assert leaflet_selection['0'].n_atoms == 252
         assert leaflet_selection['1'].n_atoms == 252
+
+    @staticmethod
+    def _universe_with(*transformations):
+        """
+        Fresh universe of the test system with on-the-fly coordinate transformations
+        """
+        test_dir = os.path.dirname(__file__)
+        uni = mda.Universe(os.path.join(test_dir, "data/mem.tpr"),
+                           os.path.join(test_dir, "data/md_center_mol_last2mus.xtc"))
+        if transformations:
+            uni.trajectory.add_transformations(*transformations)
+        return uni
+
+    def _auto_analysis(self, uni, **kwargs):
+        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        return base.LeafletAnalysisBase(universe_or_atomgroup=uni,
+                                        leaflet_kwargs=kwargs.pop("leaflet_kwargs", {"select": "name PO4", "pbc": True}),
+                                        membrane_select=membrane_select,
+                                        leaflet_select=kwargs.pop("leaflet_select", "auto"),
+                                        heads=heads, sterol_heads=sterol_heads, sterol_tails=sterol_tails, tails=tails,
+                                        **kwargs)
+
+    @staticmethod
+    def _mirror_z(ts):
+        ts.positions[:, 2] = ts.dimensions[2] - ts.positions[:, 2]
+        return ts
+
+    @staticmethod
+    def _shift_z(dz):
+        def transform(ts):
+            ts.positions[:, 2] = (ts.positions[:, 2] + dz) % ts.dimensions[2]
+            return ts
+        return transform
+
+    def test_get_leaflets_upper_is_zero(self, analysis):
+        """
+        Leaflet "0" must be the upper leaflet (larger z), leaflet "1" the lower one
+        """
+        leaflet_selection = analysis.get_leaflets()
+        z_upper = leaflet_selection["0"].positions[:, 2]
+        z_lower = leaflet_selection["1"].positions[:, 2]
+        assert z_upper.min() > z_lower.max()
+        assert analysis.leaflet_separation(leaflet_selection) > 0
+
+    def test_get_leaflets_independent_of_topology_order(self):
+        """
+        Mirroring the system along z swaps the physical leaflets. The labels must follow the positions,
+        not the order of the lipids in the topology (LeafletFinder alone would keep resid 1 in leaflet "0").
+        """
+        reference = self._auto_analysis(self._universe_with()).leaflet_selection_no_sterol
+        mirrored = self._auto_analysis(self._universe_with(self._mirror_z)).leaflet_selection_no_sterol
+        assert set(mirrored["0"].resids) == set(reference["1"].resids)
+        assert set(mirrored["1"].resids) == set(reference["0"].resids)
+
+    @pytest.mark.parametrize("dz", [27.0, 47.5])
+    def test_get_leaflets_across_z_boundary(self, dz):
+        """
+        The assignment must not change if the bilayer (dz=47.5) or only the upper leaflet (dz=27) is split across the
+        periodic boundary in z
+        """
+        reference = self._auto_analysis(self._universe_with()).leaflet_selection_no_sterol
+        shifted = self._auto_analysis(self._universe_with(self._shift_z(dz))).leaflet_selection_no_sterol
+        assert set(shifted["0"].resids) == set(reference["0"].resids)
+        assert set(shifted["1"].resids) == set(reference["1"].resids)
+
+    def test_leaflet_z_center_pbc(self, analysis):
+        """
+        The periodic mean z of a leaflet must be invariant under translation along z
+        """
+        leaflet = analysis.get_leaflets()["0"]
+        lz = analysis.universe.dimensions[2]
+        z_ref = analysis.leaflet_z_center(leaflet)
+        shifted = leaflet.universe.copy()
+        shifted.atoms.positions = shifted.atoms.positions + np.array([0, 0, 0.5 * lz], dtype=np.float32)
+        shifted.atoms.wrap()
+        z_shifted = analysis.leaflet_z_center(shifted.atoms[leaflet.indices])
+        assert np.isclose((z_shifted - z_ref) % lz, 0.5 * lz, atol=1e-3)
+
+    def test_check_leaflet_assignment(self, analysis, caplog):
+        """
+        The sanity check must stay silent for a correct assignment and detect wrong ones
+        """
+        leaflet_selection = analysis.get_leaflets()
+        upper, lower = leaflet_selection["0"], leaflet_selection["1"]
+        with caplog.at_level(logging.WARNING):
+            assert analysis.check_leaflet_assignment({"0": upper, "1": lower}) == 0
+            assert "may be wrong" not in caplog.text
+            # Five lipids of each leaflet are put into the wrong leaflet
+            assert analysis.check_leaflet_assignment({"0": upper[5:] + lower[:5], "1": lower[5:] + upper[:5]}) == 10
+            assert "may be wrong" in caplog.text
+
+    def test_user_leaflets_in_wrong_order_warns(self, caplog):
+        """
+        Manually provided leaflets in the order [lower, upper] must trigger a warning
+        """
+        reference = self._auto_analysis(self._universe_with()).leaflet_selection_no_sterol
+        uni = reference["0"].universe
+        with caplog.at_level(logging.WARNING):
+            self._auto_analysis(uni, leaflet_select=[reference["1"], reference["0"]])
+        assert "may be wrong" in caplog.text
+
+    @pytest.mark.parametrize("cutoff", [3.0, 40.0])
+    def test_get_leaflets_not_two_groups(self, cutoff):
+        """
+        An unsuitable LeafletFinder cutoff (too many/too few groups) must raise a ValueError
+        """
+        with pytest.raises(ValueError, match="Bilayer is required"):
+            self._auto_analysis(self._universe_with(),
+                                leaflet_kwargs={"select": "name PO4", "cutoff": cutoff, "pbc": True})
 
     def test_get_resids(self, analysis):
         """
