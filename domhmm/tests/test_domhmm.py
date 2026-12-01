@@ -304,12 +304,12 @@ class TestDomhmm:
         O[32] += 1
 
         #Calculate the Getis-Ord statistic for classic scheme
-        go_stat = self.calc_getis_ord(weight_matrix = W, order_states = O, use_average = True)
+        go_stat = analysis.calc_getis_ord(weight_matrix = W, order_states = O, use_average = True)
         assert np.allclose(go_stat.min(), -0.2888279940890279)
         assert np.allclose(go_stat.max(), 3.4081703302505293)
 
         #Calculate the Getis-Ord statistic for modified scheme
-        go_stat = self.calc_getis_ord(weight_matrix = W, order_states = O, use_average = False)
+        go_stat = analysis.calc_getis_ord(weight_matrix = W, order_states = O, use_average = False)
         assert np.allclose(go_stat.min(), -9.242495810848892)
         assert np.allclose(go_stat.max(), -5.545497486509336)        
         
