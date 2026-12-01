@@ -5,6 +5,8 @@ DomHMM is a Python project written on top of the `MDAnalysis`_ library and share
 
 It is used for automatically determining ordered or disordered lipid domains in bilayer membrane molecular simulations by using the Gaussian-based Hidden Markov Model, Getis-Ord autocorrelation statistics, and hierarchical clustering.
 
+DomHMM assumes a planar lipid bilayer whose normal is parallel to the z-axis of the simulation box. See :ref:`preparing-your-simulation` for how to prepare your trajectory.
+
 DomHMM is an open-source library. Please refer to any bugs, suggestions, and questions via the `issues`_ page of the repository.
 
 
