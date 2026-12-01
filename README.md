@@ -23,7 +23,7 @@ With DomHMM you can:
 
 - Calculate the area per lipid for each lipid in every leaflet.
 - Compute the average S<sub>CC</sub> parameter for each acyl chain of every lipid.
-- Easily identify lateral nano- and microdomains in your membrane simulations.
+- Identify lateral nano- and microdomains in your membrane simulations.
 
 Documentation
 --------------
@@ -64,6 +64,24 @@ DomHMM can be installed directly with pip
 ```
 pip install domhmm
 ```
+
+#### Installing with uv
+
+DomHMM can also be installed with the [uv](https://docs.astral.sh/uv/) package manager. To add DomHMM to an existing uv project, run
+
+```
+uv add domhmm
+```
+
+To install DomHMM into a new virtual environment instead, run
+
+```
+uv venv
+source .venv/bin/activate
+uv pip install domhmm
+```
+
+The latest version from the repository can be installed with `uv pip install git+https://github.com/BioMemPhys-FAU/domhmm@main`. For development, clone the repository and run `uv sync --extra test --extra doc` to create an environment with the test and documentation dependencies, and `uv run pytest --pyargs domhmm` to run the tests.
 
 #### Installing directly from the repository without cloning
 
@@ -141,6 +159,33 @@ pytest --pyargs domhmm
 Usage
 --------------
 
+### Input requirements
+
+DomHMM assumes that the membrane is a **planar bilayer whose normal is parallel to the z-axis** of the simulation box. Leaflets are assigned by their position along z (leaflet `0` is the upper leaflet, leaflet `1` the lower one), the S<sub>CC</sub> order parameters are calculated with respect to the z-axis, and the area per lipid is obtained from a Voronoi tessellation in the xy-plane. Curved membranes such as vesicles or buckled bilayers are not supported.
+
+Before running DomHMM, we recommend making all molecules whole and centering the membrane in the box. With GROMACS, this can be done with
+
+```
+gmx trjconv -f traj_comp.xtc -s topol.tpr -n membrane.ndx -o traj_centered.xtc -pbc mol -center
+```
+
+- `membrane.ndx` is an index file containing a group with all membrane molecules (e.g., created with `gmx make_ndx`).
+- When prompted, select the membrane group for centering and `System` for the output, so that the number of atoms in the output trajectory matches `topol.tpr`.
+- `-pbc mol` makes all molecules whole and `-center` places the center of the membrane in the center of the box.
+- Use `traj_centered.xtc` together with `topol.tpr` to create the MDAnalysis universe.
+
+### Assumptions and limitations
+
+Violating the following assumptions does not always produce an error message, but can silently lead to wrong results. See the [Assumptions and Limitations](https://domhmm.readthedocs.io/en/latest/limitations.html) page of the documentation for details.
+
+- **Planar bilayer** with its normal parallel to the z-axis and exactly two leaflets. Curved, buckled or strongly undulating membranes and vesicles are not supported.
+- **Rectangular simulation box.** Triclinic boxes are not supported by the area per lipid calculation.
+- **One head group atom per lipid.** `heads` and `sterol_heads` must select exactly one atom per residue (e.g., `PO4` in Martini, `P` in CHARMM36).
+- **Manual leaflet selections** (`leaflet_select` as a list) must contain only these head group atoms (no sterols, no other lipid atoms), with the upper leaflet first.
+- **Automatic leaflet assignment** relies on MDAnalysis' `LeafletFinder` and requires two separated, connected leaflets. It can fail for membranes with pores, lipids undergoing flip-flop, or an unsuitable `cutoff` in `leaflet_kwargs`. Leaflet `0` is always the upper leaflet.
+- **Leaflet update intervals.** `lipid_leaflet_rate` (default `None`, i.e. assigned once) and `sterol_leaflet_rate` (default `1`, i.e. every analysed frame) must be positive integers.
+- **Transmembrane proteins** are represented by the center of a compact group of atoms per leaflet (`tmd_protein_list`); they occupy area in the tessellation but are not classified.
+
 ### Example Script
 You can use the DomHMM library like in this example script
 ```
@@ -157,7 +202,6 @@ tails = {"DPPC": [["C1B", "C2B", "C3B", "C4B"], ["C1A", "C2A", "C3A", "C4A"]],
 sterol_heads = {"CHOL": "ROH"}
 sterol_tails = {"CHOL": ["ROH", "C1"]}
 model = domhmm.PropertyCalculation(universe_or_atomgroup=uni,
-                                       leaflet_kwargs={"select": "name PO4", "pbc": True},
                                        membrane_select=membrane_select,
                                        leaflet_select="auto",
                                        heads=heads,

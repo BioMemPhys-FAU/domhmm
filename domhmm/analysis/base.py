@@ -7,6 +7,7 @@ This module contains the :class:`LeafletAnalysisBase` class.
 """
 
 # ----PYTHON---- #
+import logging as log
 from typing import Union, Dict, Any
 
 import numpy as np
@@ -17,6 +18,7 @@ from MDAnalysis.analysis.base import AnalysisBase
 from MDAnalysis.analysis.leaflet import LeafletFinder
 # if TYPE_CHECKING:
 from MDAnalysis.core.universe import Universe, AtomGroup
+from MDAnalysis.lib.mdamath import triclinic_vectors
 
 
 class LeafletAnalysisBase(AnalysisBase):
@@ -60,22 +62,24 @@ class LeafletAnalysisBase(AnalysisBase):
         fraction of box length in x and y outside the unit cell considered for Voronoi calculation
     p_value: float
         p_value for z_score calculation
-    leaflet_frame_rate: Union[None, int]
+    lipid_leaflet_rate: Union[None, int]
         Frame rate for checking lipids leaflet assignments via LeafletFinder
-    sterol_frame_rate: int
+    sterol_leaflet_rate: int
         Frame rate for checking sterols leaflet assignments via LeafletFinder
     asymmetric_membrane: bool
         Asymmetric membrane option to train models by separated data w.r.t. leaflets
     verbose: bool
         Debug option to print step progress, warnings and errors
     result_plots: bool
-        Plotting intermediate result option
-    save_plots : bool
-        Option for saving intermediate plots in pdf format
+        Creating plots of intermediate results and saving in pdf format
     trained_hmms: dict
         User-specific HMM (e.g., pre-trained on another simulation)
     do_clustering: bool
         Perform the hierarchical clustering for each frame
+    parallel_clustering: bool
+        Perform the hierarchical clustering in parallel
+    n_init_hmm: int
+        Number of repeats for HMM model trainings
 
     Attributes
     ----------
@@ -108,7 +112,7 @@ class LeafletAnalysisBase(AnalysisBase):
             membrane_select: str = "all",
             gmm_kwargs: Union[None, dict] = None,
             hmm_kwargs: Union[None, dict] = None,
-            leaflet_kwargs: Dict[str, Any] = {},
+            leaflet_kwargs: Dict[str, Any] = None,
             leaflet_select: Union[None, "AtomGroup", str, list] = None,
             heads: Dict[str, Any] = {},
             tails: Dict[str, Any] = {},
@@ -117,15 +121,15 @@ class LeafletAnalysisBase(AnalysisBase):
             tmd_protein_list: Union[None, "AtomGroup", str, list] = None,
             frac: float = 0.5,
             p_value: float = 0.05,
-            leaflet_frame_rate: Union[None, int] = None,
-            sterol_frame_rate: int = 1,
+            lipid_leaflet_rate: Union[None, int] = None,
+            sterol_leaflet_rate: int = 1,
             asymmetric_membrane: bool = False,
             verbose: bool = False,
             result_plots: bool = False,
             trained_hmms: Dict[str, Any] = {},
             n_init_hmm: int = 2,
-            save_plots: bool = False,
-            do_clustering = True,
+            do_clustering: bool = True,
+            parallel_clustering: bool = False,
             **kwargs
     ):
         # the below line must be kept to initialize the AnalysisBase class!
@@ -145,8 +149,8 @@ class LeafletAnalysisBase(AnalysisBase):
         self.tails = tails
         self.sterol_heads = sterol_heads
         self.sterol_tails = sterol_tails
-        self.leaflet_frame_rate = leaflet_frame_rate
-        self.sterol_frame_rate = sterol_frame_rate
+        self.lipid_leaflet_rate = self._check_rate(lipid_leaflet_rate, "lipid_leaflet_rate", allow_none=True)
+        self.sterol_leaflet_rate = self._check_rate(sterol_leaflet_rate, "sterol_leaflet_rate", allow_none=False)
         self.frac = frac
         self.p_value = p_value
         self.asymmetric_membrane = asymmetric_membrane
@@ -154,16 +158,21 @@ class LeafletAnalysisBase(AnalysisBase):
         self.result_plots = result_plots
         self.tmd_protein = None
         self.n_init_hmm = n_init_hmm
-        self.save_plots = save_plots
         self.do_clustering = do_clustering
+        self.parallel_clustering = parallel_clustering
 
         assert heads.keys() == tails.keys(), "Heads and tails don't contain same residue names"
+        if leaflet_kwargs is not None:
+            self.leaflet_kwargs = leaflet_kwargs
+        else:
+            select_str_list = [f"(name {head_str} and resname {residue_str})" for residue_str, head_str in heads.items()]
+            select_str = " or ".join(select_str_list)
+            self.leaflet_kwargs = {"select": select_str, "pbc": True}
 
-        self.leaflet_kwargs = leaflet_kwargs
         self.n_leaflets = 0
 
         if gmm_kwargs is None:
-            self.gmm_kwargs = {"tol": 1E-4, "init_params": 'k-means++', "verbose": 0,
+            self.gmm_kwargs = {"tol": 1E-4, "init_params": 'random_from_data', "verbose": 0,
                                "max_iter": 10000, "n_init": 20,
                                "warm_start": False, "covariance_type": "full"}
         else:
@@ -175,6 +184,10 @@ class LeafletAnalysisBase(AnalysisBase):
                                "init_params": "st", "params": "stmc"}
         else:
             self.hmm_kwargs = hmm_kwargs
+
+        # Check assumptions on the simulation box and the head group selections
+        self.check_box(self.universe.dimensions)
+        self.check_head_atoms()
 
         # -----------------------------------------------------------------LEAFLETS----------------------------------- #
 
@@ -222,6 +235,12 @@ class LeafletAnalysisBase(AnalysisBase):
                     else:
                         pass
 
+            # Manual leaflet selections must contain exactly the head group atoms defined in 'heads'
+            self.check_manual_leaflets(self.leaflet_selection_no_sterol)
+
+            # Leaflet "0" is treated as the upper and leaflet "1" as the lower leaflet throughout DomHMM
+            self.check_leaflet_assignment(self.leaflet_selection_no_sterol)
+
         elif leaflet_select.lower() == "auto":
             # 'auto' should trigger an automated leaflet assignment pipeline
             # (e.g., LeafletFinder provided by MDAnalysis)
@@ -241,34 +260,32 @@ class LeafletAnalysisBase(AnalysisBase):
                 if not isinstance(each, dict):
                     raise ValueError(
                         "Entry for each TDM protein should be a dictionary in the format {'0': ..., '1': ...} "
-                        "where 0 for lower leaflet and 1 for upper leaflet.")
+                        "where 0 for upper leaflet and 1 for lower leaflet.")
                 for leaflet, query in each.items():
                     if leaflet not in ["0", "1"]:
-                        raise ValueError("Entry for each TDM protein should be a dictionary in the format {'0': ..., '1': ...} "
-                                         "where 0 for lower leaflet and 1 for upper leaflet.")
+                        raise ValueError(
+                            "Entry for each TDM protein should be a dictionary in the format {'0': ..., '1': ...} "
+                            "where 0 for upper leaflet and 1 for lower leaflet.")
                     if isinstance(query, AtomGroup):
-                        # Take center of geometry of three positions
-                        cog = np.mean(query.positions, axis=0)
-                        self.tmd_protein[leaflet].append(cog)
+                        self.tmd_protein[leaflet].append(query)
                     # Character string was provided as input, assume it contains a selection for an MDAnalysis.AtomGroup
                     elif isinstance(query, str):
                         # Try to create a MDAnalysis.AtomGroup, raise a ValueError if not selection group could be
                         # provided
                         try:
-                            cog = np.mean(self.universe.select_atoms(query).positions, axis=0)
-                            self.tmd_protein[leaflet].append(cog)
+                            self.tmd_protein[leaflet].append(self.universe.select_atoms(query))
                         except Exception as e:
                             raise ValueError("Please provide a valid MDAnalysis selection string!") from e
                     else:
-                        raise ValueError("TDM Protein list should contain AtomGroup from MDAnalysis universe or a string "
-                                         "query for MDAnalysis selection.")
-            self.tmd_protein["0"] = np.array(self.tmd_protein["0"])
-            self.tmd_protein["1"] = np.array(self.tmd_protein["1"])
+                        raise ValueError(
+                            "TDM Protein list should contain AtomGroup from MDAnalysis universe or a string "
+                            "query for MDAnalysis selection.")
         elif tmd_protein_list is not None:
             # An unknown argument is provided for tdm_protein_list
             raise ValueError(
                 "Please provide tdm_protein_list in list format such as [{'0': upper leaflet related 3 atom, "
-                "'1': lower leaflet related 3 atom }, {'0': ..., '1': ...}]. Every dictionary stands for an individual transmembrane protein.")
+                "'1': lower leaflet related 3 atom }, {'0': ..., '1': ...}]. Every dictionary stands for an "
+                "individual transmembrane protein.")
         # -----------------------------------------------------------------HMMs--------------------------------------- #
 
         # Check for user-specified trained HMM
@@ -379,11 +396,85 @@ class LeafletAnalysisBase(AnalysisBase):
 
         self.all_heads = self.get_heads()
 
+    @staticmethod
+    def _check_rate(rate, name, allow_none):
+        """
+        Check that a leaflet update rate is a positive integer (or None, if allowed).
+        """
+        if rate is None and allow_none:
+            return None
+        if isinstance(rate, (bool, np.bool_)) or not isinstance(rate, (int, np.integer)) or rate < 1:
+            allowed = "None or a positive integer" if allow_none else "a positive integer"
+            raise ValueError(f"'{name}' must be {allowed} (number of analysed frames between two leaflet "
+                             f"assignment updates), but {rate!r} was given.")
+        return int(rate)
+
+    @staticmethod
+    def check_box(dimensions, tolerance=1e-2):
+        """
+        Check that the simulation box is rectangular. The area per lipid calculation constructs the periodic images
+        in the xy-plane from the box lengths only and gives wrong results for triclinic boxes.
+
+        Parameters
+        ----------
+        dimensions : numpy.ndarray or None
+            Box dimensions [lx, ly, lz, alpha, beta, gamma]
+        tolerance : float
+            Allowed deviation of the box angles from 90 degrees
+        """
+        if dimensions is None:
+            raise ValueError("The trajectory does not contain box dimensions, which are required by DomHMM.")
+        angles = np.asarray(dimensions[3:6], dtype=np.float64)
+        if np.any(np.abs(angles - 90.0) > tolerance):
+            raise ValueError(f"DomHMM requires a rectangular (orthorhombic) simulation box, but the box angles are "
+                             f"{np.round(angles, 3).tolist()}. Triclinic boxes are not supported.")
+
+    def check_head_atoms(self):
+        """
+        Check that 'heads' and 'sterol_heads' select exactly one atom for every residue of the membrane. The position
+        of this atom represents the lipid in the area per lipid calculation.
+        """
+        for parameter, head_dict in (("heads", self.heads), ("sterol_heads", self.sterol_heads)):
+            for resname, head in head_dict.items():
+                residues = self.membrane.select_atoms(f"resname {resname}").residues
+                if len(residues) == 0:
+                    continue
+                atoms = residues.atoms.select_atoms(f"name {head}")
+                counts = np.bincount(np.searchsorted(residues.resindices, atoms.resindices),
+                                     minlength=len(residues))
+                if np.any(counts != 1):
+                    raise ValueError(
+                        f"'{parameter}' must select exactly one atom per residue, but '{head}' selects between "
+                        f"{counts.min()} and {counts.max()} atoms per {resname} residue. Please provide the name of a "
+                        f"single head group atom (e.g., the phosphate atom or bead).")
+
+    def check_manual_leaflets(self, leaflet_selection):
+        """
+        Check that manually provided leaflets contain only the head group atoms defined in 'heads', with one atom per
+        lipid.
+        """
+        select_str = " or ".join(f"(resname {resname} and name {head})" for resname, head in self.heads.items())
+        head_atoms = self.universe.select_atoms(select_str) if select_str else self.universe.atoms[:0]
+        for key, leaflet in leaflet_selection.items():
+            if len(leaflet) == 0:
+                raise ValueError(f"Leaflet '{key}' of 'leaflet_select' is empty.")
+            n_other = len(leaflet - head_atoms)
+            if n_other or len(leaflet.residues) != len(leaflet):
+                raise ValueError(
+                    f"Leaflet '{key}' of 'leaflet_select' must contain only the head group atoms defined in 'heads' "
+                    f"(one atom per lipid), but it contains {len(leaflet)} atoms of {len(leaflet.residues)} residues "
+                    f"({n_other} of them are not head group atoms). Please select, e.g., 'name PO4 and ...'.")
+
     def get_leaflets(self):
 
         """
         Automatically assign non-sterol compounds to the upper and lower leaflet of a bilayer using the
-        MDAnalysis.LeafletFinder
+        MDAnalysis.LeafletFinder.
+
+        LeafletFinder returns its groups in an order that depends on the order of the lipids in the topology. To make
+        the labels independent of the input files, the two groups are sorted afterwards by their (periodic) position
+        along the z-axis: leaflet "0" is always the upper leaflet (larger z) and leaflet "1" the lower leaflet.
+        This assumes a planar bilayer whose normal is parallel to the z-axis.
         """
 
         # Call LeafletFinder to get upper and lower leaflets
@@ -391,7 +482,12 @@ class LeafletAnalysisBase(AnalysisBase):
 
         # Check for two leaflets
         self.n_leaflets = len(leafletfinder.groups())
-        assert self.n_leaflets == 2, f"Bilayer is required. {self.n_leaflets} are found."
+        if self.n_leaflets != 2:
+            raise ValueError(
+                f"Bilayer is required, but LeafletFinder found {self.n_leaflets} groups in frame "
+                f"{self.universe.trajectory.ts.frame}. This can happen for membranes with pores, strong undulations, "
+                f"lipids undergoing flip-flop, or an unsuitable cutoff. Adjust 'leaflet_kwargs' (e.g. 'cutoff') or "
+                f"provide the leaflets manually via 'leaflet_select'.")
 
         # Init empty dict to store AtomGroups -> That would be not necessary, but I want the same variables for the
         # user specified case or the automatic case
@@ -401,7 +497,106 @@ class LeafletAnalysisBase(AnalysisBase):
         for idx, leafgroup in enumerate(leafletfinder.groups_iter()):
             leaflet_selection[str(idx)] = leafgroup
 
+        # Make the labels independent of the topology order: "0" = upper leaflet, "1" = lower leaflet
+        if self.leaflet_separation(leaflet_selection) < 0:
+            leaflet_selection["0"], leaflet_selection["1"] = leaflet_selection["1"], leaflet_selection["0"]
+
+        # Sanity check of the LeafletFinder result
+        self.check_leaflet_assignment(leaflet_selection)
+
         return leaflet_selection
+
+    @staticmethod
+    def _z_period(atomgroup):
+        """
+        Periodicity of the box along z (z-component of the third box vector), or None if no box is defined.
+        """
+        box = atomgroup.dimensions
+        if box is None or not np.all(box[:3] > 0):
+            return None
+        return triclinic_vectors(box)[2, 2]
+
+    @staticmethod
+    def leaflet_z_center(atomgroup):
+        """
+        Mean z-position of an AtomGroup that is robust against periodic boundary conditions (circular mean).
+
+        Parameters
+        ----------
+        atomgroup : AtomGroup
+            Head group atoms of one leaflet
+
+        Returns
+        -------
+        z_center : float
+            Mean z-position, mapped into [0, Lz)
+        """
+        z = atomgroup.positions[:, 2].astype(np.float64)
+        lz = LeafletAnalysisBase._z_period(atomgroup)
+        if lz is None:
+            return z.mean()
+        theta = 2 * np.pi * z / lz
+        angle = np.arctan2(np.sin(theta).mean(), np.cos(theta).mean())
+        return (angle * lz / (2 * np.pi)) % lz
+
+    @staticmethod
+    def leaflet_separation(leaflet_selection):
+        """
+        Signed z-distance between leaflet "0" and leaflet "1" (minimum image convention).
+        Positive values mean that leaflet "0" is the upper leaflet. Valid as long as the distance between the
+        leaflets is smaller than half the box length in z, which holds for any solvated bilayer.
+
+        Parameters
+        ----------
+        leaflet_selection : dict
+            Dictionary with AtomGroups of both leaflets with keys "0" and "1"
+
+        Returns
+        -------
+        dz : float
+            z_center("0") - z_center("1")
+        """
+        dz = (LeafletAnalysisBase.leaflet_z_center(leaflet_selection["0"]) -
+              LeafletAnalysisBase.leaflet_z_center(leaflet_selection["1"]))
+        lz = LeafletAnalysisBase._z_period(leaflet_selection["0"])
+        if lz is not None:
+            dz -= lz * np.round(dz / lz)
+        return dz
+
+    def check_leaflet_assignment(self, leaflet_selection):
+        """
+        Count head groups that lie on the wrong side of the bilayer midplane and log a warning if there are any.
+        Such lipids indicate a wrong assignment (e.g., due to pores, flip-flop, strong undulations, or an unsuitable
+        LeafletFinder cutoff).
+
+        Parameters
+        ----------
+        leaflet_selection : dict
+            Dictionary with AtomGroups of the upper ("0") and lower ("1") leaflet
+
+        Returns
+        -------
+        n_wrong : int
+            Number of head groups on the wrong side of the midplane
+        """
+        upper, lower = leaflet_selection["0"], leaflet_selection["1"]
+        dz = self.leaflet_separation(leaflet_selection)
+        midplane = self.leaflet_z_center(lower) + 0.5 * dz
+        lz = self._z_period(upper)
+
+        def rel_z(ag):
+            d = ag.positions[:, 2] - midplane
+            if lz is not None:
+                d -= lz * np.round(d / lz)
+            return d
+
+        n_wrong = int(np.sum(rel_z(upper) < 0) + np.sum(rel_z(lower) > 0))
+        if dz < 0 or n_wrong > 0:
+            log.warning(
+                f"Frame {self.universe.trajectory.ts.frame}: leaflet assignment may be wrong. Leaflet '0' (upper) lies "
+                f"{dz:.1f} A above leaflet '1' (lower) and {n_wrong} head group(s) lie on the wrong side of the "
+                f"bilayer midplane. Check 'leaflet_kwargs' or provide the leaflets via 'leaflet_select'.")
+        return n_wrong
 
     def get_leaflets_sterol(self):
 
@@ -410,7 +605,7 @@ class LeafletAnalysisBase(AnalysisBase):
         """
 
         # Copy dict for leaflet selection without sterols, only the AtomGroups in the copied dict should be updated
-        leaflet_selection = {}
+        leaflet_selection = self.leaflet_selection_no_sterol.copy()
 
         # Iterate over each type of sterol in the membrane
         for rsn, head in self.sterol_heads.items():
@@ -432,12 +627,8 @@ class LeafletAnalysisBase(AnalysisBase):
 
             # Merge the atom selections for the phospholipids and cholesterol. "+" just adds the second selection on
             # top of the former one.
-            leaflet_selection['0'] = self.leaflet_selection_no_sterol['0'] + upper_sterol
-            leaflet_selection['1'] = self.leaflet_selection_no_sterol['1'] + lower_sterol
-
-        # If not sterol compound was assigned the leaflet selection is the same as the leaflet selection without sterols
-        if not any(leaflet_selection):
-            leaflet_selection = self.leaflet_selection_no_sterol
+            leaflet_selection['0'] += upper_sterol
+            leaflet_selection['1'] += lower_sterol
 
         leaflet_selection['0'] = leaflet_selection['0'][np.argsort(leaflet_selection['0'].resids)]
         leaflet_selection['1'] = leaflet_selection['1'][np.argsort(leaflet_selection['1'].resids)]
@@ -477,17 +668,19 @@ class LeafletAnalysisBase(AnalysisBase):
         """
 
         # Init empty dict to store atom selection of resids
-        # TODO Cause => UserWarning: Empty string to select atoms, empty group returned.
-        #  warnings.warn("Empty string to select atoms, empty group returned.",
-        all_heads = self.universe.select_atoms('')
+        selection_strings = []
 
         # Iterate over found leaflets
         for resname, head in self.heads.items():
-            query_str = f"name {head} and resname {resname}"
-            all_heads = all_heads | self.universe.select_atoms(query_str)
+            selection_strings.append(f"(name {head} and resname {resname})")
         for resname, head in self.sterol_heads.items():
-            query_str = f"name {head} and resname {resname}"
-            all_heads = all_heads | self.universe.select_atoms(query_str)
+            selection_strings.append(f"(name {head} and resname {resname})")
+
+        if selection_strings:
+            all_heads = self.universe.select_atoms(" or ".join(selection_strings))
+        else:
+            all_heads = self.universe.atoms[:0]
+
         return all_heads
 
     def get_sterol_tails(self):

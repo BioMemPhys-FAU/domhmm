@@ -10,14 +10,16 @@ import logging as log
 import sys
 
 import matplotlib.pyplot as plt
+import multiprocessing as mp
 import numpy as np
 from hmmlearn.hmm import GaussianHMM
+from MDAnalysis.lib.distances import minimize_vectors
 from scipy.sparse import csr_array
 from scipy.spatial import Voronoi, ConvexHull
 from scipy import stats
 from sklearn import mixture
 from tqdm import tqdm
-
+from matplotlib.backends.backend_pdf import PdfPages
 from .base import LeafletAnalysisBase
 
 
@@ -73,6 +75,10 @@ class PropertyCalculation(LeafletAnalysisBase):
         where theta describes the angle between the z-axis of the system and the vector between two subsequent tail
         beads.
 
+        Periodic boundary conditions are handled by applying the minimum image convention to every bond vector,
+        so the result does not depend on whether molecules are whole or broken across the box edges. This is valid
+        as long as no bond is longer than half of the shortest box vector, which always holds for real systems.
+
         Parameters
         ----------
         chain : Selection
@@ -84,30 +90,53 @@ class PropertyCalculation(LeafletAnalysisBase):
             Mean S_cc parameter for the selected chain of each residue
         """
 
-        # Separate the coordinates according to their residue index
-        ridx = np.where(np.diff(chain.resids) > 0)[0] + 1
+        pos = chain.positions
+        resindices = chain.resindices
 
-        pos = np.split(chain.positions, ridx)
+        # Bond vectors between two subsequent tail beads. Vectors spanning two different residues are discarded.
+        vec = np.diff(pos, axis=0)
+        same_residue = np.diff(resindices) == 0
+        vec = vec[same_residue]
 
-        # Calculate the normalized orientation vector between two subsequent tail beads
-        vec = [np.diff(pos_i, axis=0) for pos_i in pos]
+        # Minimum image convention (supports orthorhombic and triclinic boxes)
+        box = chain.dimensions
+        if box is not None and np.all(box[:3] > 0):
+            vec = minimize_vectors(vec, box)
 
-        vec_norm = [np.sqrt((vec_i ** 2).sum(axis=-1)) for vec_i in vec]
-
-        vec = [vec_i / vec_norm_i.reshape(-1, 1) for vec_i, vec_norm_i in zip(vec, vec_norm)]
+        # Normalize and take the z-component (z-axis as membrane normal); take care of the machine precision
         # TODO z axis multiplication inside. It needs to be changed in future work
-        # Choose the z-axis as membrane normal and take care of the machine precision
-        dot_prod = [np.clip(vec_i[:, 2], -1., 1.) for vec_i in vec]
+        vec_norm = np.linalg.norm(vec, axis=1)
+        cos_theta = np.clip(vec[:, 2] / vec_norm, -1., 1.)
+        p2 = 0.5 * (3 * cos_theta ** 2 - 1)
 
-        # Calculate the order parameter
-        s_cc = np.array([np.mean(0.5 * (3 * dot ** 2 - 1)) for dot in dot_prod])
+        # Average per residue, keeping the order in which residues appear in the selection
+        res_id_per_atom = np.concatenate(([0], np.cumsum(np.diff(resindices) != 0)))
+        n_res = res_id_per_atom[-1] + 1 if len(res_id_per_atom) else 0
+        res_id_per_vec = res_id_per_atom[1:][same_residue]
+        counts = np.bincount(res_id_per_vec, minlength=n_res)
+        sums = np.bincount(res_id_per_vec, weights=p2, minlength=n_res)
+        s_cc = sums / counts
 
         return s_cc
+
+    @staticmethod
+    def pbc_center(atomgroup):
+        """
+        Geometric center of an AtomGroup that is robust against molecules broken across periodic boundaries.
+        """
+        pos = atomgroup.positions
+        box = atomgroup.dimensions
+        if len(pos) < 2 or box is None or not np.all(box[:3] > 0):
+            return pos.mean(axis=0)
+        steps = minimize_vectors(np.diff(pos, axis=0), box)
+        whole = np.vstack((pos[:1], pos[0] + np.cumsum(steps, axis=0)))
+        return whole.mean(axis=0)
 
     def order_parameter(self):
         """
         Calculation of scc order parameter for each chain of each residue.
         """
+        flat_sterol_idx = []
         # Iterate over each tail with chain id
         for chain, tail in self.resid_tails_selection.items():
             # SCC calculation
@@ -117,7 +146,12 @@ class PropertyCalculation(LeafletAnalysisBase):
         for i, (resname, tail) in enumerate(self.sterol_tails_selection.items()):
             s_cc = self.calc_order_parameter(tail)
             idx = self.get_residue_idx(self.resids_index_map, np.unique(tail.resids))
+            # Check s_cc < -0.25 mark as NaN in training data and return indexes of these lipids
+            flat_scc = np.where(s_cc < -0.25)[0]
+            flat_sterol_idx = idx[flat_scc]
+            s_cc[flat_scc] = None
             self.results.train[idx, self.index, 1 + self.max_tail_len + i] = s_cc
+        return flat_sterol_idx
 
     @staticmethod
     def area_per_lipid_vor(coor_xy, boxdim, frac):
@@ -130,10 +164,10 @@ class PropertyCalculation(LeafletAnalysisBase):
         ----------
         coor_xy : numpy.ndarray
             Coordinates of upper/lower leaflet
-        boxdim : array
+        boxdim : numpy.ndarray
             Length of box vectors in all directions
         frac : float
-            Fraction of box length in x and y outside the unit cell considered for Voronoi calculation 
+            Fraction of box length in x and y outside the unit cell considered for Voronoi calculation
 
         Returns
         -------
@@ -270,61 +304,79 @@ class PropertyCalculation(LeafletAnalysisBase):
         # Get number of frame from trajectory
         self.frame = self.universe.trajectory.ts.frame
         # Calculate correct index if skipping step not equals 1 or start point not equals 0
-        self.index = ( self.frame - self.start ) // self.step
+        self.index = (self.frame - self.start) // self.step
 
         # Update leaflet assignment (if leaflet_frame_rate is None, leaflets will never get updated during analysis)
-        if self.leaflet_frame_rate is not None and not self.index % self.leaflet_frame_rate:
+        if self.lipid_leaflet_rate is not None and not self.index % self.lipid_leaflet_rate:
             # Call leaflet assignment functions for non-sterol and sterol compounds
             self.leaflet_selection_no_sterol = self.get_leaflets()
             self.leaflet_selection = self.get_leaflets_sterol()
 
             # Write assignments to array
-            assignment_index = int(self.index / self.leaflet_frame_rate)
-            start_index = assignment_index * self.leaflet_frame_rate
-            end_index = (assignment_index + 1) * self.leaflet_frame_rate
+            assignment_index = int(self.index / self.lipid_leaflet_rate)
+            start_index = assignment_index * self.lipid_leaflet_rate
+            end_index = (assignment_index + 1) * self.lipid_leaflet_rate
             if end_index > self.leaflet_assignment.shape[1]:
                 end_index = self.leaflet_assignment.shape[1]
 
-            self.uidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
-            self.lidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
+            uidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
+            lidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
 
-            self.leaflet_assignment[self.lidx, start_index:end_index] = 1
-            self.leaflet_assignment[self.uidx, start_index:end_index] = 0
-            self.leaflet_assignment[self.lidx, start_index:end_index] = 1
+            self.leaflet_assignment[lidx, start_index:end_index] = 1
+            self.leaflet_assignment[uidx, start_index:end_index] = 0
 
         # Update sterol assignment. Don't do the update if it was already done in the if-statement before
-        if not self.index % self.sterol_frame_rate and (
-                self.leaflet_frame_rate is None or self.index % self.leaflet_frame_rate):
+        if not self.index % self.sterol_leaflet_rate and (
+                self.lipid_leaflet_rate is None or self.index % self.lipid_leaflet_rate):
             # Call leaflet assignment function for sterol compounds
             self.leaflet_selection = self.get_leaflets_sterol()
 
             # Write assignments to array
-            assignment_index = int(self.index / self.sterol_frame_rate)
-            start_index = assignment_index * self.sterol_frame_rate
-            end_index = (assignment_index + 1) * self.sterol_frame_rate
+            assignment_index = int(self.index / self.sterol_leaflet_rate)
+            start_index = assignment_index * self.sterol_leaflet_rate
+            end_index = (assignment_index + 1) * self.sterol_leaflet_rate
             if end_index > self.leaflet_assignment.shape[1]:
                 end_index = self.leaflet_assignment.shape[1]
 
-            self.uidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
-            self.lidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
+            uidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
+            lidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
 
-            self.leaflet_assignment[self.uidx, start_index:end_index] = 0
-            self.leaflet_assignment[self.lidx, start_index:end_index] = 1
+            self.leaflet_assignment[uidx, start_index:end_index] = 0
+            self.leaflet_assignment[lidx, start_index:end_index] = 1
 
         if self.leaflet_selection["0"].select_atoms("group leaf1", leaf1=self.leaflet_selection["1"]):
             raise ValueError("Atoms in both leaflets !")
 
+        # Residue indices of the current leaflet assignment. They are needed in every frame, also in frames without a
+        # leaflet update (sterol_leaflet_rate or lipid_leaflet_rate > 1).
+        uidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
+        lidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
+
+        # ------------------------------ Order parameter ------------------------------------------------------------- #
+        flat_sterol_idx = self.order_parameter()
+        flat_sterol_ids = [self.index_resid_map[idx] for idx in flat_sterol_idx]
+        # Assign -1 in leaflet_assignment flat sterols
+        self.leaflet_assignment[flat_sterol_idx, self.index] = -1
         # ------------------------------ Local Normals/Area per Lipid ------------------------------------------------ #
         boxdim = self.universe.trajectory.ts.dimensions[0:3]
-        upper_coor_xy = self.leaflet_selection[str(0)].positions
-        lower_coor_xy = self.leaflet_selection[str(1)].positions
+        # Remove flat sterols those from coordinates and indexes for leaflets
+        # Put NaN for flat lipids' APL Value
+
+        # upper_coor_xy = self.leaflet_selection[str(0)].positions
+        upper_mask = ~np.isin(self.leaflet_selection["0"].resids, flat_sterol_ids)
+        upper_coor_xy = self.leaflet_selection["0"][upper_mask].positions
+        uidx = uidx[upper_mask]
+        # lower_coor_xy = self.leaflet_selection[str(1)].positions
+        lower_mask = ~np.isin(self.leaflet_selection["1"].resids, flat_sterol_ids)
+        lower_coor_xy = self.leaflet_selection["1"][lower_mask].positions
+        lidx = lidx[lower_mask]
         # Check Transmembrane domain existence
         if self.tmd_protein is not None:
-            tmd_upper_coor_xy = self.tmd_protein["0"]
+            tmd_upper_coor_xy = np.array([self.pbc_center(bb) for bb in self.tmd_protein["0"]])
             # Check if dimension of coordinates is same in both array
             if tmd_upper_coor_xy.shape[1] == upper_coor_xy.shape[1]:
                 upper_coor_xy = np.append(upper_coor_xy, tmd_upper_coor_xy, axis=0)
-            tmd_lower_coor_xy = self.tmd_protein["1"]
+            tmd_lower_coor_xy = np.array([self.pbc_center(bb) for bb in self.tmd_protein["1"]])
             # Check if dimension of coordinates is same in both array
             if tmd_lower_coor_xy.shape[1] == lower_coor_xy.shape[1]:
                 lower_coor_xy = np.append(lower_coor_xy, tmd_lower_coor_xy, axis=0)
@@ -336,19 +388,17 @@ class PropertyCalculation(LeafletAnalysisBase):
             # Remove TMD Protein numbers from training data
             upper_apl = np.array(upper_apl[:-len(tmd_upper_coor_xy)])
             lower_apl = np.array(lower_apl[:-len(tmd_lower_coor_xy)])
-        self.results.train[self.uidx, self.index, 0] = upper_apl
-        self.results.train[self.lidx, self.index, 0] = lower_apl
+        self.results.train[uidx, self.index, 0] = upper_apl
+        self.results.train[lidx, self.index, 0] = lower_apl
+        self.results.train[flat_sterol_idx, self.index, 0] = None
         # TODO Local normal calculation
-
-        # ------------------------------ Order parameter ------------------------------------------------------------- #
-        self.order_parameter()
         # ------------------------------ Weight Matrix --------------------------------------------------------------- #
         upper_weight_matrix = self.weight_matrix(upper_vor, pbc_idx=upper_pbc_idx, coor_xy=upper_coor_xy)
         lower_weight_matrix = self.weight_matrix(lower_vor, pbc_idx=lower_pbc_idx, coor_xy=lower_coor_xy)
         if self.tmd_protein is not None:
             # Remove TMD Protein numbers from weight matrix
-            upper_weight_matrix = upper_weight_matrix[:-len(tmd_upper_coor_xy),:-len(tmd_upper_coor_xy)]
-            lower_weight_matrix = lower_weight_matrix[:-len(tmd_lower_coor_xy),:-len(tmd_lower_coor_xy)]
+            upper_weight_matrix = upper_weight_matrix[:-len(tmd_upper_coor_xy), :-len(tmd_upper_coor_xy)]
+            lower_weight_matrix = lower_weight_matrix[:-len(tmd_lower_coor_xy), :-len(tmd_lower_coor_xy)]
 
         # Keep weight matrices in scipy.sparse.csr_array format since both is sparse matrices
         self.results["upper_weight_all"].append(csr_array(upper_weight_matrix))
@@ -388,8 +438,6 @@ class PropertyCalculation(LeafletAnalysisBase):
             # Make predictions based on HMM model
             self.predict_states()
 
-            # Validate states and result prediction
-            self.state_validate()
             if self.result_plots:
                 # Plot prediction result
                 self.predict_plot()
@@ -398,12 +446,16 @@ class PropertyCalculation(LeafletAnalysisBase):
 
         self.getis_ord()
 
-        #The user argument do_clustering decides if the hierarchical clustering is (not) performed
-        if self.do_clustering == False: pass
+        # The user argument do_clustering decides if the hierarchical clustering is (not) performed
+        if not self.do_clustering:
+            pass
         else:
             log.info("Clustering is starting.")
-            self.result_clustering()
-            
+            if self.parallel_clustering:
+                self.result_clustering_parallel()
+            else:
+                self.result_clustering_serial()
+
             if self.result_plots:
                 self.clustering_plot()
 
@@ -457,7 +509,6 @@ class PropertyCalculation(LeafletAnalysisBase):
                 upper_leaflet_data = self.results.train[residx[0]][:, :, 0:len(tails) + 1]
                 lower_leaflet_data = self.results.train[residx[1]][:, :, 0:len(tails) + 1]
                 self.results.train_data_per_type[resname][1] = [upper_leaflet_data, lower_leaflet_data]
-                # TODO idx might referenced before assignment ?
                 self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
 
             for i, (resname, tail) in enumerate(self.sterol_tails_selection.items()):
@@ -508,13 +559,21 @@ class PropertyCalculation(LeafletAnalysisBase):
                     if len(gmm_data) == 0:
                         temp_dict[leaflet] = None
                     else:
+                        features = gmm_data.shape[2]
+                        # Remove NaN values from training data if it is sterol
+                        if res in self.sterol_heads.keys():
+                            gmm_data = gmm_data[~np.isnan(gmm_data)]
                         gmm = mixture.GaussianMixture(n_components=2, **gmm_kwargs).fit(
-                            gmm_data.reshape(-1, gmm_data.shape[2]))
+                            gmm_data.reshape(-1, features))
                         temp_dict[leaflet] = gmm
                     log.info(f"Leaflet {leaflet}, {res} Gaussian Mixture Model is trained.")
                 self.results["GMM"][res] = temp_dict
             else:
-                gmm = mixture.GaussianMixture(n_components=2, **gmm_kwargs).fit(data[1].reshape(-1, data[1].shape[2]))
+                gmm_data = data[1]
+                features = gmm_data.shape[2]
+                if res in self.sterol_heads.keys():
+                    gmm_data = gmm_data[~np.isnan(gmm_data)]
+                gmm = mixture.GaussianMixture(n_components=2, **gmm_kwargs).fit(gmm_data.reshape(-1, features))
                 self.results["GMM"][res] = gmm
                 log.info(f"{res} Gaussian Mixture Model is trained.")
 
@@ -527,17 +586,16 @@ class PropertyCalculation(LeafletAnalysisBase):
                     log.warning(f"{resname} upper leaflet Gaussian Mixture Model is not converged.")
             else:
                 if not each.converged_:
-                    log.warning(f"{resname} Gaussian Mixture Model is not converged.")               
-            
+                    log.warning(f"{resname} Gaussian Mixture Model is not converged.")
 
-    def mixture_plot(self, resname, gmm_model, hmm_model, leaflet = None):
+    def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
 
         """
         Plot results of the Gaussian Mixture Model for each residue type.
         The function should help to spot flaws in the results of the Gaussian Mixture Model.
 
         The Gaussian Mixture Model in DomHMM is trained on a three-dimensional space (1 APL + 2 Acyl chains), hence also
-        its ouput (mean vectors and covariance matrices) are three0-dimensional. However, plots in 3 dimensions are rather hard 
+        its ouput (mean vectors and covariance matrices) are three-dimensional. However, plots in 3 dimensions are rather hard
         to understand, therefore we plot here the projections of the raw/fitted probability densities on the xz, yz, and xy plane.
 
         Parameters
@@ -550,221 +608,208 @@ class PropertyCalculation(LeafletAnalysisBase):
             hmmlearn object
         leaflet : int or None
             If membrane is asymmetric ensure that plots are made for upper and lower leaflet
+        pdf : matplotlib.backends.backend_pdf.PdfPages or None
+            Open multi-page PDF. If given, the figure is appended to it as a new page.
+            If None, the figure is saved as a separate file (GMM_<resname>[_<leaflet>].pdf) as before.
         """
-        
-        #Define parameters that define a grid for the calculations of the fitted distributions
-        #The chosen values should cover a wide range of different use cases as long as enough sample data is provided!
+
+        # Define parameters that define a grid for the calculations of the fitted distributions
+        # The chosen values should cover a wide range of different use cases as long as enough sample data is provided!
         MIN_APL, MAX_APL, STEP_APL = 0, 200, .5
         MIN_SCC, MAX_SCC, STEP_SCC = -.55, 1.05, .05
-        
+
         x01, y01 = np.mgrid[MIN_APL:MAX_APL:STEP_APL, MIN_SCC:MAX_SCC:STEP_SCC]
         x2, y2 = np.mgrid[MIN_SCC:MAX_SCC:STEP_SCC, MIN_SCC:MAX_SCC:STEP_SCC]
 
         xy01 = np.dstack((x01, y01))
         xy2 = np.dstack((x2, y2))
 
-        #Define colors for the markers that mark the fitted means of the Gaussians
-        cx = ["crimson","cyan"]
+        apl_bins = np.linspace(MIN_APL, MAX_APL, int(np.round((MAX_APL - MIN_APL) / 1 + 1)))
+        scc_bins = np.linspace(MIN_SCC, MAX_SCC, int(np.round((MAX_SCC - MIN_SCC) / 0.025 + 1)))
+
+        # Define colors for the markers that mark the fitted means of the Gaussians
+        cx = ["crimson", "cyan"]
         cx_hmm = ["orange", "hotpink"]
 
-        #Get trainings data for this type lipid and check if its asymmetric
+        # Get trainings data for this type lipid and check if its asymmetric
         train_data_per_type = self.results["train_data_per_type"][resname][1]
-        
-        if leaflet != None: train_data_per_type = train_data_per_type[ leaflet ]
-        else: pass
 
-        #Joint distributions for current lipid type
+        if leaflet is not None:
+            train_data_per_type = train_data_per_type[leaflet]
 
-        cm =1/2.54
+        # Page title, so each page in the merged PDF can be identified
+        page_title = f"{resname}" if leaflet is None else f"{resname} (leaflet {leaflet})"
 
-        #Do the plot for non-sterolic lipid types
+        cm = 1 / 2.54
+
+        # Do the plot for non-sterolic lipid types
         if resname not in self.sterol_heads.keys():
-            
-            #Init suplots
-            fig, ax = plt.subplots(1, 3, figsize = (35*cm, 10*cm))
 
-            #Area per Lipid - Scc Chain A
-            ax[0].hist2d(x = train_data_per_type.reshape(-1, 3)[:, 0],
-                         y = train_data_per_type.reshape(-1, 3)[:, 1],
-                         bins = [np.linspace(MIN_APL, MAX_APL, int(np.round( (MAX_APL - MIN_APL) / 1 + 1 )) ), np.linspace(MIN_SCC, MAX_SCC, int(np.round( (MAX_SCC - MIN_SCC) / 0.025 + 1 )))],
-                         density = True, cmap="viridis")
+            # Init suplots
+            fig, ax = plt.subplots(1, 3, figsize=(35 * cm, 10 * cm))
 
-            #Area per Lipid - Scc Chain B
-            ax[1].hist2d(x = train_data_per_type.reshape(-1, 3)[:, 0],
-                         y = train_data_per_type.reshape(-1, 3)[:, 2],
-                         bins = [np.linspace(MIN_APL, MAX_APL, int(np.round( (MAX_APL - MIN_APL) / 1 + 1 )) ), np.linspace(MIN_SCC, MAX_SCC, int(np.round( (MAX_SCC - MIN_SCC) / 0.025 + 1 )))],
-                         density = True, cmap="viridis")
+            data = train_data_per_type.reshape(-1, 3)
 
-            #Scc Chain A - Scc Chain B
-            ax[2].hist2d(x = train_data_per_type.reshape(-1, 3)[:, 1],
-                         y = train_data_per_type.reshape(-1, 3)[:, 2],
-                         bins = [np.linspace(MIN_SCC, MAX_SCC, int(np.round( (MAX_SCC - MIN_SCC) / 0.025 + 1 ))), np.linspace(MIN_SCC, MAX_SCC, int(np.round( (MAX_SCC - MIN_SCC) / 0.025 + 1 )))],
-                         density = True, cmap="viridis")
-        
-            #Calculate and display fitted distributions
-            #Iterate over both Gaussian distributions
+            # Area per Lipid - Scc Chain A
+            ax[0].hist2d(x=data[:, 0], y=data[:, 1], bins=[apl_bins, scc_bins], density=True, cmap="viridis")
+
+            # Area per Lipid - Scc Chain B
+            ax[1].hist2d(x=data[:, 0], y=data[:, 2], bins=[apl_bins, scc_bins], density=True, cmap="viridis")
+
+            # Scc Chain A - Scc Chain B
+            ax[2].hist2d(x=data[:, 1], y=data[:, 2], bins=[scc_bins, scc_bins], density=True, cmap="viridis")
+
+            # Calculate and display fitted distributions
+            # Iterate over both Gaussian distributions
             for i in range(2):
+                # -------------------------------------------------------GMM-------------------------------------------------------
 
-                #-------------------------------------------------------GMM-------------------------------------------------------
+                # Area per Lipid (0) - Scc Chain A (1)
+                z0 = stats.multivariate_normal(gmm_model.means_[i][0:2], gmm_model.covariances_[i][:2, :2]).pdf(
+                    xy01)
+                # Area per Lipid (0) - Scc Chain B (2)
+                z1 = stats.multivariate_normal(gmm_model.means_[i][::2], gmm_model.covariances_[i][::2, ::2]).pdf(
+                    xy01)
+                # Scc Chain A (1) - Scc Chain B (2)
+                z2 = stats.multivariate_normal(gmm_model.means_[i][1:], gmm_model.covariances_[i][1:, 1:]).pdf(xy2)
 
-                #Area per Lipid (0) - Scc Chain A (1)
-                rv0 = stats.multivariate_normal(gmm_model.means_[i][0:2], gmm_model.covariances_[i][:2,:2])
-                z0 = rv0.pdf(xy01)
+                # Plot contours -> Be aware that the first two plots share the same ranges
+                ax[0].contour(x01, y01, z0, colors=[cx[i]], alpha=0.2, linewidths=2.25, zorder=25)
+                ax[1].contour(x01, y01, z1, colors=[cx[i]], alpha=0.2, linewidths=2.25, zorder=25)
+                ax[2].contour(x2, y2, z2, colors=[cx[i]], alpha=0.2, linewidths=2.25, zorder=25)
 
-                #Area per Lipid (0) - Scc Chain B (2)
-                rv1 = stats.multivariate_normal(gmm_model.means_[i][::2], gmm_model.covariances_[i][::2, ::2])
-                z1 = rv1.pdf(xy01)
+                del z0, z1, z2
 
-                #Scc Chain A (1) - Scc Chain B (2)
-                rv2 = stats.multivariate_normal(gmm_model.means_[i][1:], gmm_model.covariances_[i][1:, 1:])
-                z2 = rv2.pdf(xy2)
+                # Mark with a cross the means of the fitted Gaussians
+                ax[0].scatter(gmm_model.means_[i][0], gmm_model.means_[i][1], marker="x", s=100, zorder=100,
+                              color=cx[i])
+                ax[1].scatter(gmm_model.means_[i][0], gmm_model.means_[i][2], marker="x", s=100, zorder=100,
+                              color=cx[i], label=f"GMM Mean {i}")
+                ax[2].scatter(gmm_model.means_[i][1], gmm_model.means_[i][2], marker="x", s=100, zorder=100,
+                              color=cx[i])
 
-                #Plot contours -> Be aware that the first two plots share the same ranges
-                ax[0].contour(x01, y01, z0, colors = [cx[i]], alpha = 0.2, linewidths = 2.25, zorder = 25)
-                ax[1].contour(x01, y01, z1, colors = [cx[i]], alpha = 0.2, linewidths = 2.25, zorder = 25)
-                ax[2].contour(x2, y2, z2, colors = [cx[i]], alpha = 0.2, linewidths = 2.25, zorder = 25)
+                # -------------------------------------------------------HMM-------------------------------------------------------
 
-                del rv0
-                del rv1
-                del rv2
-                del z0
-                del z1
-                del z2
+                # Area per Lipid (0) - Scc Chain A (1)
+                z0 = stats.multivariate_normal(hmm_model.means_[i][0:2], hmm_model.covars_[i][:2, :2]).pdf(xy01)
+                # Area per Lipid (0) - Scc Chain B (2)
+                z1 = stats.multivariate_normal(hmm_model.means_[i][::2], hmm_model.covars_[i][::2, ::2]).pdf(xy01)
+                # Scc Chain A (1) - Scc Chain B (2)
+                z2 = stats.multivariate_normal(hmm_model.means_[i][1:], hmm_model.covars_[i][1:, 1:]).pdf(xy2)
 
-                #Mark with a cross the means of the fitted Gaussians
-                ax[0].scatter( gmm_model.means_[i][0], gmm_model.means_[i][1], marker = "x", s = 100, zorder = 100, color=cx[i])
-                ax[1].scatter( gmm_model.means_[i][0], gmm_model.means_[i][2], marker = "x", s = 100, zorder = 100, color=cx[i], label = f"GMM Mean {i}")
-                ax[2].scatter( gmm_model.means_[i][1], gmm_model.means_[i][2], marker = "x", s = 100, zorder = 100, color=cx[i])
+                # Plot contours -> Be aware that the first two plots share the same ranges
+                ax[0].contour(x01, y01, z0, colors=[cx_hmm[i]], alpha=0.2, zorder=50, linewidths=1.25)
+                ax[1].contour(x01, y01, z1, colors=[cx_hmm[i]], alpha=0.2, zorder=50, linewidths=1.25)
+                ax[2].contour(x2, y2, z2, colors=[cx_hmm[i]], alpha=0.2, zorder=50, linewidths=1.25)
 
+                del z0, z1, z2
 
-                #-------------------------------------------------------HMM-------------------------------------------------------
+                # Mark with a circle the means of the fitted Gaussians from the HMM
+                ax[0].scatter(hmm_model.means_[i][0], hmm_model.means_[i][1], marker="o", facecolor="none", s=100,
+                              zorder=100, edgecolor=cx_hmm[i])
+                ax[1].scatter(hmm_model.means_[i][0], hmm_model.means_[i][2], marker="o", facecolor="none", s=100,
+                              zorder=100, edgecolor=cx_hmm[i], label=f"HMM Mean {i}")
+                ax[2].scatter(hmm_model.means_[i][1], hmm_model.means_[i][2], marker="o", facecolor="none", s=100,
+                              zorder=100, edgecolor=cx_hmm[i])
 
-                #Area per Lipid (0) - Scc Chain A (1)
-                rv0 = stats.multivariate_normal(hmm_model.means_[i][0:2], hmm_model.covars_[i][:2,:2])
-                z0 = rv0.pdf(xy01)
-
-                #Area per Lipid (0) - Scc Chain B (2)
-                rv1 = stats.multivariate_normal(hmm_model.means_[i][::2], hmm_model.covars_[i][::2, ::2])
-                z1 = rv1.pdf(xy01)
-
-                #Scc Chain A (1) - Scc Chain B (2)
-                rv2 = stats.multivariate_normal(hmm_model.means_[i][1:], hmm_model.covars_[i][1:, 1:])
-                z2 = rv2.pdf(xy2)
-
-                #Plot contours -> Be aware that the first two plots share the same ranges
-                ax[0].contour(x01, y01, z0, colors = [cx_hmm[i]], alpha = 0.2, zorder = 50, linewidths = 1.25)
-                ax[1].contour(x01, y01, z1, colors = [cx_hmm[i]], alpha = 0.2, zorder = 50, linewidths = 1.25)
-                ax[2].contour(x2, y2, z2, colors = [cx_hmm[i]], alpha = 0.2, zorder = 50, linewidths = 1.25)
-
-                del rv0
-                del rv1
-                del rv2
-                del z0
-                del z1
-                del z2
-
-                #Mark with a circle the means of the fitted Gaussians from the HMM
-                ax[0].scatter( hmm_model.means_[i][0], hmm_model.means_[i][1], marker = "o", facecolor = "none", s = 100, zorder = 100, edgecolor=cx_hmm[i])
-                ax[1].scatter( hmm_model.means_[i][0], hmm_model.means_[i][2], marker = "o", facecolor = "none", s = 100, zorder = 100, edgecolor=cx_hmm[i], label = f"HMM Mean {i}")
-                ax[2].scatter( hmm_model.means_[i][1], hmm_model.means_[i][2], marker = "o", facecolor = "none", s = 100, zorder = 100, edgecolor=cx_hmm[i])
-
-            #Set ticks on the y axis
+            # Set ticks on the y axis
             for i in range(3): ax[i].set_yticks([-0.5, 0, 0.5, 1], [r"$-0.5$", r"$0$", r"$0.5$", r"$1$"])
 
-            #Set ticks on the x axis
-            ax[0].set_xticks( np.linspace(MIN_APL, MAX_APL, int( np.round( (MAX_APL - MIN_APL) / 25 + 1 ) ) ) )
-            ax[1].set_xticks( np.linspace(MIN_APL, MAX_APL, int( np.round( (MAX_APL - MIN_APL) / 25 + 1 ) ) ) ) 
+            # Set ticks on the x axis
+            ax[0].set_xticks(np.linspace(MIN_APL, MAX_APL, int(np.round((MAX_APL - MIN_APL) / 25 + 1))))
+            ax[1].set_xticks(np.linspace(MIN_APL, MAX_APL, int(np.round((MAX_APL - MIN_APL) / 25 + 1))))
             ax[2].set_xticks([-0.5, 0, 0.5, 1], [r"$-0.5$", r"$0$", r"$0.5$", r"$1$"])
 
-            #Label y axis
-            yl0 = ax[0].set_ylabel(r"$p(\bar{S}_{CC}^{\text{sn-2}})$", labelpad=-7,fontsize=18)
-            yl1 = ax[1].set_ylabel(r"$p(\bar{S}_{CC}^{\text{sn-1}})$", labelpad=-7,fontsize=18)
-            yl2 = ax[2].set_ylabel(r"$p(\bar{S}_{CC}^{\text{sn-1}})$", labelpad=-7,fontsize=18)
+            # Label y axis
+            yl0 = ax[0].set_ylabel(r"$p(\bar{S}_{CC}^{\text{sn-2}})$", labelpad=-7, fontsize=18)
+            yl1 = ax[1].set_ylabel(r"$p(\bar{S}_{CC}^{\text{sn-1}})$", labelpad=-7, fontsize=18)
+            yl2 = ax[2].set_ylabel(r"$p(\bar{S}_{CC}^{\text{sn-1}})$", labelpad=-7, fontsize=18)
 
-            #Label x axis
-            xl0 = ax[0].set_xlabel(r"$p(a)$", labelpad=0,fontsize=18)
-            xl1 = ax[1].set_xlabel(r"$p(a)$", labelpad=0,fontsize=18)
-            xl2 = ax[2].set_xlabel(r"$p(\bar{S}_{CC}^{\text{sn-2}})$", labelpad=0,fontsize=18)
+            # Label x axis
+            xl0 = ax[0].set_xlabel(r"$p(a)$", labelpad=0, fontsize=18)
+            xl1 = ax[1].set_xlabel(r"$p(a)$", labelpad=0, fontsize=18)
+            xl2 = ax[2].set_xlabel(r"$p(\bar{S}_{CC}^{\text{sn-2}})$", labelpad=0, fontsize=18)
 
-            #Make plot more readable
+            # Make plot more readable
             for i in range(3):
                 ax[i].tick_params(rotation=45)
                 ax[i].grid(False)
                 ax[i].tick_params(axis="both", labelsize=11)
 
-            plt.subplots_adjust(hspace=0.1, wspace = 0.25)
-            
-            lg = ax[1].legend(loc = "upper center", bbox_to_anchor = ( 0.5, -0.25), fancybox = False, framealpha = 0.5, facecolor = "grey", ncols = 4)
+            plt.subplots_adjust(hspace=0.1, wspace=0.25)
 
-            if leaflet != None: plt.savefig(f"GMM_{resname}_{leaflet}.pdf", dpi = 300, transparent=True, bbox_extra_artists = (xl0, xl1, xl2, yl0, yl1, yl2, lg), bbox_inches = "tight")
-            else: plt.savefig(f"GMM_{resname}.pdf", dpi = 300, transparent=True, bbox_extra_artists = (xl0, xl1, xl2, yl0, yl1, yl2, lg), bbox_inches = "tight")
+            lg = ax[1].legend(loc="upper center", bbox_to_anchor=(0.5, -0.25), fancybox=False, framealpha=0.5,
+                              facecolor="grey", ncols=4)
 
-        #Do the plot for sterolic lipid types
+            st = fig.suptitle(page_title, fontsize=18)
+
+            extra_artists = (xl0, xl1, xl2, yl0, yl1, yl2, lg, st)
+
+        # Do the plot for sterolic lipid types
         else:
 
-            #Init only one subplot
-            fig, ax = plt.subplots(1, 1, figsize = (15*cm, 15*cm))
+            # Init only one subplot
+            fig, ax = plt.subplots(1, 1, figsize=(15 * cm, 15 * cm))
 
-            #Area per Lipid - Scc Chain A
-            ax.hist2d(x = train_data_per_type.reshape(-1, 2)[:, 0],
-                      y = train_data_per_type.reshape(-1, 2)[:, 1],
-                      bins = [np.linspace(MIN_APL, MAX_APL, int(np.round( (MAX_APL - MIN_APL) / 1 + 1 )) ), np.linspace(MIN_SCC, MAX_SCC, int(np.round( (MAX_SCC - MIN_SCC) / 0.025 + 1 )))],
-                      density = True, cmap="viridis")
+            data = train_data_per_type.reshape(-1, 2)
 
+            # Area per Lipid - Order parameter
+            ax.hist2d(x=data[:, 0], y=data[:, 1], bins=[apl_bins, scc_bins], density=True, cmap="viridis")
 
-            #Calculate and display fitted distributions
-            #Iterate over both Gaussian distributions
+            # Calculate and display fitted distributions
+            # Iterate over both Gaussian distributions
             for i in range(2):
+                # -------------------------------------------------------GMM-------------------------------------------------------
 
-                #-------------------------------------------------------GMM-------------------------------------------------------
-                
-                #Area per Lipid (0) - Scc Chain C (1)
-                rv0 = stats.multivariate_normal(gmm_model.means_[i], gmm_model.covariances_[i])
-                z0 = rv0.pdf(xy01)
-
-                #Plot contours
-                ax.contour(x01, y01, z0, colors = [cx[i]], alpha = 0.2, linewidths = 2.25, zorder = 25)
-                
-                del rv0
+                z0 = stats.multivariate_normal(gmm_model.means_[i], gmm_model.covariances_[i]).pdf(xy01)
+                ax.contour(x01, y01, z0, colors=[cx[i]], alpha=0.2, linewidths=2.25, zorder=25)
                 del z0
 
-                #Mark with a cross the means of the fitted Gaussians
-                ax.scatter( gmm_model.means_[i][0], gmm_model.means_[i][1], marker = "x", s = 100, zorder = 100, color=cx[i], label = f"GMM Mean {i}")
+                # Mark with a cross the means of the fitted Gaussians
+                ax.scatter(gmm_model.means_[i][0], gmm_model.means_[i][1], marker="x", s=100, zorder=100,
+                           color=cx[i],
+                           label=f"GMM Mean {i}")
 
-                #-------------------------------------------------------HMM-------------------------------------------------------
+                # -------------------------------------------------------HMM-------------------------------------------------------
 
-                #Area per Lipid (0) - Scc Chain C (1)
-                rv0 = stats.multivariate_normal(hmm_model.means_[i], hmm_model.covars_[i])
-                z0 = rv0.pdf(xy01)
-
-                #Plot contours
-                ax.contour(x01, y01, z0, colors = [cx_hmm[i]], alpha = 0.2, zorder = 50, linewidths = 1.25)
-
-                del rv0
+                z0 = stats.multivariate_normal(hmm_model.means_[i], hmm_model.covars_[i]).pdf(xy01)
+                ax.contour(x01, y01, z0, colors=[cx_hmm[i]], alpha=0.2, zorder=50, linewidths=1.25)
                 del z0
 
-                #Mark with a circle the means of the fitted Gaussians from the HMM
-                ax.scatter( hmm_model.means_[i][0], hmm_model.means_[i][1], marker = "o", facecolor = "none", s = 100, zorder = 100, edgecolor=cx_hmm[i], label = f"HMM Mean {i}")
+                # Mark with a circle the means of the fitted Gaussians from the HMM
+                ax.scatter(hmm_model.means_[i][0], hmm_model.means_[i][1], marker="o", facecolor="none", s=100,
+                           zorder=100, edgecolor=cx_hmm[i], label=f"HMM Mean {i}")
 
-            #Set ticks on the x and y axis
+            # Set ticks on the x and y axis
             ax.set_yticks([-0.5, 0, 0.5, 1], [r"$-0.5$", r"$0$", r"$0.5$", r"$1$"])
-            ax.set_xticks( np.linspace(MIN_APL, MAX_APL, int( np.round( (MAX_APL - MIN_APL) / 25 + 1 ) ) ) )
+            ax.set_xticks(np.linspace(MIN_APL, MAX_APL, int(np.round((MAX_APL - MIN_APL) / 25 + 1))))
 
-            #Label the x and y axis
-            yl = ax.set_ylabel(r"$p(P_2)$", labelpad=-7,fontsize=18)
-            xl = ax.set_xlabel(r"$p(a)$", labelpad=0,fontsize=18)
+            # Label the x and y axis
+            yl = ax.set_ylabel(r"$p(P_2)$", labelpad=-7, fontsize=18)
+            xl = ax.set_xlabel(r"$p(a)$", labelpad=0, fontsize=18)
 
             # Make plot more readable
             ax.tick_params(rotation=45)
             ax.grid(False)
             ax.tick_params(axis="both", labelsize=11)
 
-            lg = ax.legend(loc = "upper center", bbox_to_anchor = ( 0.5, -0.25), fancybox = False, framealpha = 0.5, facecolor = "grey", ncols = 4)
+            lg = ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.25), fancybox=False, framealpha=0.5,
+                           facecolor="grey", ncols=4)
 
-            if leaflet != None: plt.savefig(f"GMM_{resname}_{leaflet}.pdf", dpi = 300, transparent=True, bbox_extra_artists = (xl, yl, lg), bbox_inches = "tight")
-            else: plt.savefig(f"GMM_{resname}.pdf", dpi = 300, transparent=True, bbox_extra_artists = (xl, yl, lg), bbox_inches = "tight")
+            st = fig.suptitle(page_title, fontsize=18)
 
-        plt.close()
+            extra_artists = (xl, yl, lg, st)
+
+        # ---------------------------------------------------------Save---------------------------------------------------------
+
+        save_kwargs = dict(dpi=300, transparent=True, bbox_extra_artists=extra_artists, bbox_inches="tight")
+        if pdf is not None:
+            pdf.savefig(fig, **save_kwargs)
+        else:
+            # Fallback: one file per lipid type (previous behaviour)
+            fname = f"GMM_{resname}.pdf" if leaflet is None else f"GMM_{resname}_{leaflet}.pdf"
+            fig.savefig(fname, **save_kwargs)
+        plt.close(fig)
 
     # ------------------------------ HIDDEN MARKOV MODEL ------------------------------------------------------------- #
 
@@ -785,6 +830,11 @@ class PropertyCalculation(LeafletAnalysisBase):
                     gmm = self.results["GMM"][resname][leaflet]
                     if gmm is not None:
                         hmm_data = data[1][leaflet]
+                        # Remove NaN values from training data if it is sterol
+                        if resname in self.sterol_heads.keys():
+                            features = hmm_data.shape[2]
+                            hmm_data = hmm_data[~np.isnan(hmm_data)].reshape(-1, features)
+
                         hmm = self.fit_hmm(data=hmm_data, gmm=gmm, hmm_kwargs=hmm_kwargs,
                                            n_repeats=self.n_init_hmm)
                         temp_dict[leaflet] = hmm
@@ -793,7 +843,12 @@ class PropertyCalculation(LeafletAnalysisBase):
                     log.info(f"Leaflet {leaflet}, {resname} Gaussian Hidden Markov Model is trained.")
                 self.results["HMM"][resname] = temp_dict
             else:
-                hmm = self.fit_hmm(data=data[1], gmm=self.results["GMM"][resname], hmm_kwargs=hmm_kwargs, n_repeats=self.n_init_hmm)
+                hmm_data = data[1]
+                if resname in self.sterol_heads.keys():
+                    features = hmm_data.shape[2]
+                    hmm_data = hmm_data[~np.isnan(hmm_data)].reshape(-1, features)
+                hmm = self.fit_hmm(data=hmm_data, gmm=self.results["GMM"][resname], hmm_kwargs=hmm_kwargs,
+                                   n_repeats=self.n_init_hmm)
                 self.results["HMM"][resname] = hmm
                 log.info(f"{resname} Gaussian Hidden Markov Model is trained.")
         if self.result_plots:
@@ -801,30 +856,41 @@ class PropertyCalculation(LeafletAnalysisBase):
             self.plot_hmm_result()
         # Make predictions based on HMM model
         self.predict_states()
-        # Validate states and result prediction
-        self.state_validate()
+
         if self.result_plots:
             # Plot prediction result
             self.predict_plot()
 
-            #Plot results of GMM and HMM
+            # Plot results of GMM and HMM
+            with PdfPages("GMM_plots.pdf") as gmm_pdf:
+                # Iterate over fitted Gaussian Mixture Models
+                for resname in self.results["GMM"].keys():
 
-            #Iterate over fitted Gaussian Mixture Models
-            for resname in self.results["GMM"].keys():
+                    gmm_trained = self.results["GMM"][resname]
+                    hmm_trained = self.results["HMM"][resname]
 
-                gmm_trained = self.results["GMM"][resname]
-                hmm_trained = self.results["HMM"][resname]
-                
-                if self.asymmetric_membrane:
-                    
-                    if gmm_trained[0] is not None and hmm_trained[0] is not None and gmm_trained[0].converged_ and hmm_trained[0].monitor_.converged: self.mixture_plot(resname = resname, gmm_model = gmm_trained[0], hmm_model = hmm_trained[0], leaflet = 0)
-                    
-                    if gmm_trained[1] is not None and hmm_trained[1] is not None and gmm_trained[1].converged_ and hmm_trained[1].monitor_.converged: self.mixture_plot(resname = resname, gmm_model = gmm_trained[1], hmm_model = hmm_trained[1], leaflet = 1)
-                   
-                else:
-                    if gmm_trained.converged_ and hmm_trained.monitor_.converged: self.mixture_plot(resname = resname, gmm_model = gmm_trained, hmm_model = hmm_trained)
+                    if self.asymmetric_membrane:
 
+                        if gmm_trained[0] is not None and hmm_trained[0] is not None and gmm_trained[0].converged_ and \
+                                hmm_trained[0].monitor_.converged:
+                            self.mixture_plot(resname=resname,
+                                              gmm_model=gmm_trained[0],
+                                              hmm_model=hmm_trained[0], leaflet=0,
+                                              pdf=gmm_pdf)
 
+                        if gmm_trained[1] is not None and hmm_trained[1] is not None and gmm_trained[1].converged_ and \
+                                hmm_trained[1].monitor_.converged:
+                            self.mixture_plot(resname=resname,
+                                              gmm_model=gmm_trained[1],
+                                              hmm_model=hmm_trained[1], leaflet=1,
+                                              pdf=gmm_pdf)
+
+                    else:
+                        if gmm_trained.converged_ and hmm_trained.monitor_.converged:
+                            self.mixture_plot(resname=resname,
+                                              gmm_model=gmm_trained,
+                                              hmm_model=hmm_trained,
+                                              pdf=gmm_pdf)
 
     def fit_hmm(self, data, gmm, hmm_kwargs, n_repeats=10):
 
@@ -850,9 +916,15 @@ class PropertyCalculation(LeafletAnalysisBase):
         """
         best_ghmm = None
         # Specify the length of the sequence for each lipid
-        n_lipids = data.shape[0]
-        dim = data.shape[2]
-        lengths = np.repeat(self.n_frames, n_lipids)
+        # Adapt lengths for removed flat sterols implementation
+        if len(data.shape) == 3:
+            n_lipids = data.shape[0]
+            dim = data.shape[2]
+            lengths = np.repeat(self.n_frames, n_lipids)
+        else:
+            dim = data.shape[1]
+            lengths = None
+
 
         # The HMM fitting is started multiple times from
         # different starting conditions
@@ -869,10 +941,10 @@ class PropertyCalculation(LeafletAnalysisBase):
                                  covars_prior=gmm.covariances_,
                                  **hmm_kwargs)
 
-            #Check whether an optimization of the mean vectors and the covariance matrices is requested
-            #Optimization of means is not required  -> Take it from the Gaussian Mixture Model
+            # Check whether an optimization of the mean vectors and the covariance matrices is requested
+            # Optimization of means is not required  -> Take it from the Gaussian Mixture Model
             if "m" not in hmm_kwargs['params']: ghmm_i.means_ = gmm.means_
-            #Optimization of covariances is not required -> Take it from the Gaussian Mixture Model
+            # Optimization of covariances is not required -> Take it from the Gaussian Mixture Model
             if "c" not in hmm_kwargs['params']: ghmm_i.covars_ = gmm.covariances_
 
             # Train the HMM based on the data for every lipid and frame
@@ -896,8 +968,7 @@ class PropertyCalculation(LeafletAnalysisBase):
 
     def plot_hmm_result(self):
         """
-        Plots Hidden Markov Models training history
-
+        Plots convergence of HMM model training process.
         """
         x_len = 0
         for resname, ghmm in self.results['HMM'].items():
@@ -923,9 +994,9 @@ class PropertyCalculation(LeafletAnalysisBase):
         plt.text(s="Tolerance 1e-4", x=1, y=1E-4 + 0.00005, color="k", fontsize=15)
         plt.title("a", fontsize=20, fontweight="bold", loc="left")
         plt.tight_layout()
-        if self.save_plots:
-            plt.savefig("a.pdf")
-        plt.show()
+        plt.savefig("a.pdf")
+        plt.close()
+
 
     def predict_states(self):
         """
@@ -964,18 +1035,26 @@ class PropertyCalculation(LeafletAnalysisBase):
                 result = result[idx]
                 self.results['HMM_Pred'][resname] = result
 
-            for i, (resname, tail) in enumerate(self.sterol_tails_selection.items()):
+            for i, (resname, _) in enumerate(self.sterol_tails_selection.items()):
                 temp_array = []
+                # Change Nan values from prediction data to 0
+                # Put 0 (disordered) state for NaN valued lipids
                 for leaflet in range(2):
                     idx = self.leaflet_residx[resname][leaflet]
                     data = self.results.train[idx][:, :, [0, 1 + self.max_tail_len + i]]
                     shape = data.shape
                     hmm = self.results['HMM'][resname][leaflet]
                     if hmm is not None:
+                        # Changing APL NaN to 200 for disordered prediction
+                        mask_flats = np.isnan(data[:, :, 0])
+                        # Just assign 0 to all NaNs and change prediction to 0 (disordered) later
+                        data = np.nan_to_num(data, nan=0)
                         lengths = np.repeat(shape[1], shape[0])
                         prediction = hmm.predict(data.reshape(-1, shape[2]), lengths=lengths).reshape(shape[0],
                                                                                                       shape[1])
                         prediction = self.hmm_diff_checker(hmm.means_, prediction)
+                        # Change flat sterol predictions to 0 (disordered)
+                        prediction[mask_flats] = 0
                         temp_array.append([idx, prediction])
                     else:
                         temp_array.append(None)
@@ -995,31 +1074,27 @@ class PropertyCalculation(LeafletAnalysisBase):
         else:
             # Symmetric membrane case
             for resname, data in self.results.train_data_per_type.items():
-                shape = data[1].shape
+                predict_data = data[1]
+                shape = predict_data.shape
                 hmm = self.results['HMM'][resname]
+                # Changing APL NaN to 200 for disordered prediction
+                mask_flats = np.isnan(predict_data[:, :, 0])
+                # Just assign 0 to all NaNs and change prediction to 0 (disordered) later
+                predict_data = np.nan_to_num(predict_data, nan=0)
                 # Lengths consists of number of frames and number of residues
                 lengths = np.repeat(shape[1], shape[0])
-                prediction = hmm.predict(data[1].reshape(-1, shape[2]), lengths=lengths).reshape(shape[0], shape[1])
+                prediction = hmm.predict(predict_data.reshape(-1, shape[2]), lengths=lengths).reshape(shape[0], shape[1])
+                prediction = self.hmm_diff_checker(hmm.means_, prediction)
+                # Change flat sterol predictions to 0 (disordered)
+                prediction[mask_flats] = 0
                 # Save prediction result of each residue
                 self.results['HMM_Pred'][resname] = prediction
-
-    def state_validate(self):
-        """
-        Validate state assignments of HMM model by checking means of the model of each residue.
-        """
-        if not self.asymmetric_membrane:
-            # Asymmetric membrane validation is done in prediction step due to nature of it
-            for resname, hmm in self.results["HMM"].items():
-                if hmm is not None:
-                    means = hmm.means_
-                    prediction_results = self.results['HMM_Pred'][resname]
-                    self.results['HMM_Pred'][resname] = self.hmm_diff_checker(means, prediction_results)
 
     @staticmethod
     def hmm_diff_checker(means, prediction_results):
         """
         Checks if prediction assignments correct with respect to means. Since HMM is unsupervised, model can assign 0 to
-         disordered domains and 1 to ordered domains. In these cases needs to be changed to vice versa.
+         ordered domains and 1 to disordered domains. In these cases needs to be changed to vice versa.
 
         Parameters
         ----------
@@ -1036,6 +1111,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         """
         diff_percents = (means[1, 0] - means[0, 0]) / means[0, 0]
         if diff_percents > 0.0:
+            # State 0 has lower APL then state 1
             return np.abs(prediction_results - 1)
         else:
             return prediction_results
@@ -1063,14 +1139,15 @@ class PropertyCalculation(LeafletAnalysisBase):
 
     def predict_plot(self):
         """
-        Plots convergence of HMM model training process with adaptive time units.
+        Plots average ordered lipids of HMM prediction for each lipid type.
         """
         start_time = self.universe.trajectory[self.start].time
         end_time = self.universe.trajectory[self.stop - 1].time
-        if end_time - start_time >= 1e9:
-            time_unit = "s"
+        # Configured as printing 0.1 microsecond instead 1000 nanoseconds for readability.
+        if end_time - start_time >= 1e8:
+            time_unit = "ms"
             scale_factor = 1e9
-        elif end_time - start_time >= 1e6:
+        elif end_time - start_time >= 1e5:
             time_unit = "μs"
             scale_factor = 1e6
         else:
@@ -1089,9 +1166,9 @@ class PropertyCalculation(LeafletAnalysisBase):
         plt.ylim(0, 1)
         plt.title("b", fontsize=20, fontweight="bold", loc="left")
         plt.tight_layout()
-        if self.save_plots:
-            plt.savefig("b.pdf")
-        plt.show()
+        plt.savefig("b.pdf")
+        plt.close()
+
 
     # ------------------------------ GETIS-ORD STATISTIC ------------------------------------------------------------- #
     def getis_ord(self):
@@ -1199,9 +1276,15 @@ class PropertyCalculation(LeafletAnalysisBase):
             for i, rsn in enumerate(self.unique_resnames):
                 # Merge Getis-Ord values for the upper and the lower leaflet to display them as a histogram
                 # The G* values should be sorted according to the indices of the resids
-                g_start_sorted_0 = self.results['Getis_Ord'][0]['g_star_i_0'][step][index_dict_0[rsn]]
+                if rsn in index_dict_0.keys():
+                    g_start_sorted_0 = self.results['Getis_Ord'][0]['g_star_i_0'][step][index_dict_0[rsn]]
+                else:
+                    g_start_sorted_0 = []
                 # The G* values should be sorted according to the indices of the resids
-                g_start_sorted_1 = self.results['Getis_Ord'][1]['g_star_i_1'][step][index_dict_1[rsn]]
+                if rsn in index_dict_1.keys():
+                    g_start_sorted_1 = self.results['Getis_Ord'][1]['g_star_i_1'][step][index_dict_1[rsn]]
+                else:
+                    g_start_sorted_1 = []
                 g_star_i_temp[i] += list(np.append(g_start_sorted_0, g_start_sorted_1))
 
         for i in range(resnum):
@@ -1219,9 +1302,8 @@ class PropertyCalculation(LeafletAnalysisBase):
 
         plt.title("c", fontsize=20, fontweight="bold", loc="left")
         plt.tight_layout()
-        if self.save_plots:
-            plt.savefig("c.pdf")
-        plt.show()
+        plt.savefig("c.pdf")
+        plt.close()
 
     def permut_getis_ord_stat(self, weight_matrix_all, leaflet):
 
@@ -1347,7 +1429,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                               positions[resname][:, 1], marker="s", alpha=1, s=5, label=resname)
 
             # Choose color scheme for clustering coloring
-            colors = plt.cm.viridis_r(np.linspace(0, 1.0, len(clusters.values())))
+            colors = plt.cm.nipy_spectral(np.linspace(0, 1.0, len(clusters.values())))
 
             # Goto correct frame of the trajectory
             self.universe.trajectory[self.start:self.stop:self.step][i]
@@ -1367,9 +1449,16 @@ class PropertyCalculation(LeafletAnalysisBase):
                               positions[idx, 1],
                               s=100, marker="o", color=colors[j], zorder=-10)
             if self.tmd_protein is not None:
-                label_length += len(self.tmd_protein["0"])
-                for protein in self.tmd_protein["0"]:
-                    ax[k].scatter(protein[0], protein[1], s=100, marker="^", color="black", label="TMD Protein")
+                label_length += 1
+                proteins = np.array([np.mean(bb.positions, axis=0) for bb in self.tmd_protein["0"]])
+                ax[k].scatter(
+                    proteins[:, 0],
+                    proteins[:, 1],
+                    s=100,
+                    marker="^",
+                    color="black",
+                    label="TMD Protein",
+                )
             ax[k].set_xticks([])
             ax[k].set_yticks([])
             ax[k].set_aspect("equal")
@@ -1381,11 +1470,71 @@ class PropertyCalculation(LeafletAnalysisBase):
         ax[0].set_title(label=f"Frame {frame_list[0]}", fontsize=18)
         ax[1].set_title(label=f"Frame {frame_list[1]}", fontsize=18)
         ax[2].set_title(label=f"Frame {frame_list[2]}", fontsize=18)
-        if self.save_plots:
-            plt.savefig("d.pdf")
-        plt.show()
+        plt.subplots_adjust(left=None, bottom=None, right=None, top=None, wspace=0, hspace=None)
+        plt.savefig("d.pdf")
+        plt.close()
 
-    def result_clustering(self):
+    @staticmethod
+    def _process_frame_leaflet(args):
+        """
+        Helper function to run clustering for a single (frame, leaflet) pair.
+        """
+        i, j, frame_data = args  # frame index and leaflet index
+
+        # These must be accessible via self or passed explicitly
+        core_lipids = frame_data["assign_core_lipids"](
+            weight_matrix_f=frame_data["weight_matrix_f"],
+            g_star_i_f=frame_data["g_star_i_f"],
+            order_states_f=frame_data["order_states_f"],
+            w_ii_f=frame_data["w_ii_f"],
+            z_score=frame_data["z_score"],
+        )
+
+        clusters = frame_data["hierarchical_clustering"](
+            weight_matrix_f=frame_data["weight_matrix_f"],
+            w_ii_f=frame_data["w_ii_f"],
+            core_lipids=core_lipids
+        )
+
+        frame_number = frame_data["frame_number"]
+        leaflet_index_resid_map = frame_data["leaflet_index_resid_map"]
+        cluster_result = [
+            [leaflet_index_resid_map[leaflet_index] for leaflet_index in cluster]
+            for cluster in clusters.values()
+        ]
+
+        return (j, frame_number, cluster_result)
+
+    def result_clustering_parallel(self):
+        """
+        Runs hierarchical clustering for each frame and saves result (parallelized).
+        """
+        self.results["Clustering"] = {'0': {}, '1': {}}
+
+        tasks = []
+        for i in range(self.n_frames):
+            for j, leaflet_ in enumerate(['upper', 'lower']):
+                frame_data = {
+                    "weight_matrix_f": self.results[f"{leaflet_}_weight_all"][i],
+                    "g_star_i_f": self.results['Getis_Ord'][j][f'g_star_i_{j}'][i],
+                    "order_states_f": self.get_leaflet_step_order(j, i),
+                    "w_ii_f": self.results["Getis_Ord"][j][f"w_ii_{j}"][i],
+                    "z_score": self.results["z_score"][j],
+                    "leaflet_index_resid_map": self.get_leaflet_step_index_to_resid(j, i),
+                    "frame_number": self.start + i * self.step,
+                    "assign_core_lipids": self.assign_core_lipids,
+                    "hierarchical_clustering": self.hierarchical_clustering,
+                }
+                tasks.append((i, j, frame_data))
+
+        log.info(f"{mp.cpu_count()} CPU cores will be used for hierarchical clustering")
+        with mp.Pool(processes=mp.cpu_count()) as pool:
+            results = list(tqdm(pool.imap(self._process_frame_leaflet, tasks), total=len(tasks)))
+
+        for j, frame_number, cluster_result in results:
+            self.results["Clustering"][str(j)][frame_number] = cluster_result
+
+    def result_clustering_serial(self):
         """
         Runs hierarchical clustering for each frame and saves result
         """
@@ -1492,6 +1641,11 @@ class PropertyCalculation(LeafletAnalysisBase):
 
         """
 
+        # Row slicing of scipy sparse arrays is very slow inside the merge loops below. The matrix is small
+        # (n_lipids x n_lipids per leaflet), so a dense copy is cheap and gives identical results.
+        if hasattr(weight_matrix_f, "toarray"):
+            weight_matrix_f = weight_matrix_f.toarray()
+
         # Merge iteratively clusters
         n_clusters_old = np.inf
         n_clusters_new = np.sum(core_lipids)
@@ -1574,33 +1728,30 @@ class PropertyCalculation(LeafletAnalysisBase):
             Numpy array contains order state results of the leaflet at step in order of system's residues
         """
 
-        #Init two empty lists for ...
-        temp = [] #... order states prediction
-        idxs = [] #... indices of lipids
+        # Init two empty lists for ...
+        temp = []  # ... order states prediction
+        idxs = []  # ... indices of lipids
 
-        #Iterate over lipids
+        # Iterate over lipids
         for res, data in self.results.train_data_per_type.items():
-
-            #Get indices from resids (e.g. resid 1, is index 0)
+            # Get indices from resids (e.g. resid 1, is index 0)
             idx = self.get_residue_idx(self.resids_index_map, data[0])
 
-            #Store the indices of the residues in the current leaflet at the current step
+            # Store the indices of the residues in the current leaflet at the current step
             idxs.append(idx[self.leaflet_assignment[idx, step] == leaflet])
 
-            #Get the predicted HMM order states for the residues in the current leaflet at the current step
+            # Get the predicted HMM order states for the residues in the current leaflet at the current step
             temp.append(self.results["HMM_Pred"][res][:, step][self.leaflet_assignment[idx, step] == leaflet])
 
-        #Sort the obtained indices
-        sorted_idxs = np.argsort( np.concatenate(idxs) )
+        # Sort the obtained indices
+        sorted_idxs = np.argsort(np.concatenate(idxs))
 
-        #It is not always the case that the lipid order is equal (e.g., depending on resids of cholesterol for example). Here the order states are sorted
-        #so that they correspond to the resids in the leaflet selection -> With that they should fit to the order of the lipids in the weight matrix
+        # It is not always the case that the lipid order is equal (e.g., depending on resids of cholesterol for
+        # example). Here the order states are sorted so that they correspond to the resids in the leaflet selection
+        # -> With that they should fit to the order of the lipids in the weight matrix
         order_states = np.concatenate(temp)[sorted_idxs]
 
         return order_states
-
-
-
 
     def get_leaflet_step_order_index(self, leaflet, step):
         """
@@ -1631,15 +1782,17 @@ class PropertyCalculation(LeafletAnalysisBase):
         self.universe.trajectory[self.start:self.stop:self.step][step]
 
         for res in self.unique_resnames:
-
-            indexes[res] = np.where(self.membrane.residues[leaflet_assignment_mask].resnames == res)[0]
-
-            if res in self.heads.keys():
-                positions[res] = (self.membrane.residues[leaflet_assignment_mask].atoms & self.universe.select_atoms(
-                    f"resname {res} and name {self.heads[res]}")).positions
-            else:
-                positions[res] = (self.membrane.residues[leaflet_assignment_mask].atoms & self.universe.select_atoms(
-                    f"resname {res} and name {self.sterol_heads[res]}")).positions
+            indx = np.where(self.membrane.residues[leaflet_assignment_mask].resnames == res)[0]
+            if len(indx) != 0:
+                indexes[res] = indx
+                if res in self.heads.keys():
+                    positions[res] = (
+                            self.membrane.residues[leaflet_assignment_mask].atoms & self.universe.select_atoms(
+                        f"resname {res} and name {self.heads[res]}")).positions
+                else:
+                    positions[res] = (
+                            self.membrane.residues[leaflet_assignment_mask].atoms & self.universe.select_atoms(
+                        f"resname {res} and name {self.sterol_heads[res]}")).positions
 
         return indexes, positions
 
@@ -1664,7 +1817,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         result_map = {}
         for resname in self.unique_resnames:
             sys_index = np.where(self.membrane.residues.resnames == resname)[0]
-            sys_index =sys_index[leaflet_assignment_mask[sys_index]]
+            sys_index = sys_index[leaflet_assignment_mask[sys_index]]
             leaflet_index = np.where(self.membrane.residues[leaflet_assignment_mask].resnames == resname)[0]
             for i in range(0, len(leaflet_index)):
                 result_map[leaflet_index[i]] = self.index_resid_map[sys_index[i]]
