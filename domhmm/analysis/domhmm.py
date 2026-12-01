@@ -1272,7 +1272,7 @@ class PropertyCalculation(LeafletAnalysisBase):
 
             g_star = self.calc_getis_ord(weight_matrix = weight_matrix,
                                          order_states = order_states,
-                                         use_average = self.use_averag_getis_ord)
+                                         use_average = self.use_average_getis_ord)
 
 
             assert not np.any(nneighbor < 1), "Lipid found without a neighbor!"
