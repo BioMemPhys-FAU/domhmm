@@ -65,6 +65,24 @@ DomHMM can be installed directly with pip
 pip install domhmm
 ```
 
+#### Installing with uv
+
+DomHMM can also be installed with the [uv](https://docs.astral.sh/uv/) package manager. To add DomHMM to an existing uv project, run
+
+```
+uv add domhmm
+```
+
+To install DomHMM into a new virtual environment instead, run
+
+```
+uv venv
+source .venv/bin/activate
+uv pip install domhmm
+```
+
+The latest version from the repository can be installed with `uv pip install git+https://github.com/BioMemPhys-FAU/domhmm@main`. For development, clone the repository and run `uv sync --extra test --extra doc` to create an environment with the test and documentation dependencies, and `uv run pytest --pyargs domhmm` to run the tests.
+
 #### Installing directly from the repository without cloning
 
 If you want to install the latest version of DomHMM directly from the repository (either from the `main` branch or any other branch), you can use the following command:

@@ -1,6 +1,6 @@
 Installation
 =============
-Installation can be done in two different ways
+DomHMM can be installed with ``pip`` or with the `uv`_ package manager. It requires Python 3.10 or newer.
 
 
 Environment Creation
@@ -34,6 +34,30 @@ For installation, you can directly use pip in project directory.
    pip install domhmm
 
 
+Installation with uv
+--------------------
+
+`uv`_ is a fast Python package and project manager. To add DomHMM to an existing uv project, run
+
+.. code-block:: console
+
+    uv add domhmm
+
+To install DomHMM into a new virtual environment instead, run
+
+.. code-block:: console
+
+    uv venv
+    source .venv/bin/activate
+    uv pip install domhmm
+
+The latest development version can be installed directly from the repository with
+
+.. code-block:: console
+
+    uv pip install git+https://github.com/BioMemPhys-FAU/domhmm@main
+
+
 Installation for Development
 ------------------------------
 
@@ -52,5 +76,20 @@ Install dependencies and DomHMM's current version via pip command
 
    pip install -e .
 
+To also install the dependencies for running the tests and building the documentation, use
+
+.. code-block:: console
+
+   pip install -e ".[test,doc]"
+
+With uv, the development environment (including the test and documentation dependencies) is created and the tests are run with
+
+.. code-block:: console
+
+   uv sync --extra test --extra doc
+   uv run pytest --pyargs domhmm
+
 
 Check out the :doc:`how-to-run` section as next step.
+
+.. _uv: https://docs.astral.sh/uv/
