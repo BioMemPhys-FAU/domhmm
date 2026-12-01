@@ -1185,7 +1185,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         n = weight_matrix.shape[0]
 
         w_star_i = np.sum(weight_matrix, axis=-1)  # + w_ii
-        s_star_1i = np.sum(weight_matrix.power(2), axis=-1)  # + w_ii**2
+        s_star_1i = np.sum(weight_matrix**2, axis=-1)  # + w_ii**2
 
         # Empirical standard deviation over all order states in the leaflet
         s = np.std(order_states, ddof=1)
@@ -1270,9 +1270,9 @@ class PropertyCalculation(LeafletAnalysisBase):
             w_ii = np.sum(weight_matrix, axis=-1) / nneighbor  # Self-influence!
             weight_matrix[range(n), range(n)] = w_ii
 
-            g_star = calc_getis_ord(weight_matrix = weight_matrix,
-                                    order_states = order_states,
-                                    use_average = self.use_averag_getis_ord)
+            g_star = self.calc_getis_ord(weight_matrix = weight_matrix,
+                                         order_states = order_states,
+                                         use_average = self.use_averag_getis_ord)
 
 
             assert not np.any(nneighbor < 1), "Lipid found without a neighbor!"
