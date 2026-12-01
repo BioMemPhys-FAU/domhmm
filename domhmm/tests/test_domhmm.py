@@ -266,6 +266,27 @@ class TestDomhmm:
         assert np.allclose(order_parameters_results["SCC_1"], result[1], atol=error_tolerance, rtol=0)
         assert np.allclose(order_parameters_results["CHOL"], result[2], atol=error_tolerance, rtol=0)
 
+    @pytest.mark.parametrize("rates", [{"sterol_leaflet_rate": 5},
+                                       {"sterol_leaflet_rate": 3, "lipid_leaflet_rate": 7}])
+    def test_leaflet_update_intervals(self, universe, rates):
+        """
+        Leaflet update intervals > 1 must work (previously UnboundLocalError) and keep the assignment between updates
+        """
+        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
+        analysis = domhmm.PropertyCalculation(universe_or_atomgroup=universe, membrane_select=membrane_select,
+                                              leaflet_select="auto", heads=heads, sterol_heads=sterol_heads,
+                                              sterol_tails=sterol_tails, tails=tails, **rates)
+        analysis._conclude = lambda: None
+        analysis.run(start=0, stop=20)
+        assignment = analysis.leaflet_assignment
+        assert assignment.shape == (len(analysis.membrane_unique_resids), 20)
+        assert np.all(np.isin(assignment, [-1, 0, 1]))
+        # Phospholipids never change their leaflet in this short trajectory
+        lipids = ~np.isin(analysis.membrane_unique_resids, universe.select_atoms("resname CHOL").resids)
+        assert np.all(assignment[lipids] == assignment[lipids, :1])
+        # Area per lipid is available for every lipid in every frame
+        assert not np.any(np.isnan(analysis.results.train[lipids, :, 0]))
+
     def test_calc_order_parameter_pbc(self, analysis):
         """
         S_cc must not change when molecules are broken across periodic boundaries

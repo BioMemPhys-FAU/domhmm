@@ -430,6 +430,71 @@ class TestBase:
             self._auto_analysis(self._universe_with(),
                                 leaflet_kwargs={"select": "name PO4", "cutoff": cutoff, "pbc": True})
 
+    def _new_analysis(self, **kwargs):
+        """
+        LeafletAnalysisBase on a fresh universe (the class-scoped universe must not be modified)
+        """
+        test_dir = os.path.dirname(__file__)
+        uni = mda.Universe(os.path.join(test_dir, "data/mem.tpr"),
+                           os.path.join(test_dir, "data/md_center_mol_last2mus.xtc"))
+        if "dimensions" in kwargs:
+            uni.dimensions = kwargs.pop("dimensions")
+        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        inputs = dict(universe_or_atomgroup=uni, membrane_select=membrane_select, leaflet_select="auto",
+                      heads=heads, sterol_heads=sterol_heads, sterol_tails=sterol_tails, tails=tails)
+        inputs.update(kwargs)
+        return base.LeafletAnalysisBase(**inputs)
+
+    @pytest.mark.parametrize("rate", [0, -5, 2.5, True, "5"])
+    def test_leaflet_rates_invalid(self, rate):
+        """
+        Leaflet update rates must be positive integers (lipid_leaflet_rate may also be None)
+        """
+        with pytest.raises(ValueError, match="lipid_leaflet_rate"):
+            self._new_analysis(lipid_leaflet_rate=rate)
+        with pytest.raises(ValueError, match="sterol_leaflet_rate"):
+            self._new_analysis(sterol_leaflet_rate=rate)
+        with pytest.raises(ValueError, match="sterol_leaflet_rate"):
+            self._new_analysis(sterol_leaflet_rate=None)
+
+    def test_leaflet_rates_valid(self):
+        analysis = self._new_analysis(lipid_leaflet_rate=np.int64(10), sterol_leaflet_rate=5)
+        assert analysis.lipid_leaflet_rate == 10 and analysis.sterol_leaflet_rate == 5
+        assert self._new_analysis().lipid_leaflet_rate is None
+
+    @pytest.mark.parametrize("angles", [[90, 90, 60], [90, 70, 90], [60, 60, 90]])
+    def test_triclinic_box_raises(self, universe, angles):
+        """
+        Triclinic boxes are not supported by the area per lipid calculation
+        """
+        dimensions = universe.dimensions.copy()
+        dimensions[3:] = angles
+        with pytest.raises(ValueError, match="rectangular"):
+            self._new_analysis(dimensions=dimensions)
+
+    def test_heads_multiple_atoms_raises(self):
+        """
+        'heads' and 'sterol_heads' must select exactly one atom per residue
+        """
+        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        with pytest.raises(ValueError, match="'heads' must select exactly one atom per residue"):
+            self._new_analysis(heads={"DPPC": "PO4 NC3", "DIPC": "PO4"})
+        with pytest.raises(ValueError, match="'sterol_heads' must select exactly one atom per residue"):
+            self._new_analysis(sterol_heads={"CHOL": "ROH R1"})
+        with pytest.raises(ValueError, match="exactly one atom per residue"):
+            self._new_analysis(heads={"DPPC": "PO4", "DIPC": "NOT_AN_ATOM"})
+
+    @pytest.mark.parametrize("selection", ["resid {}",                      # whole lipids
+                                           "name PO4 GL1 and resid {}",     # two atoms per lipid
+                                           "name GL1 and resid {}"])        # one atom, but not the head atom
+    def test_manual_leaflets_not_head_atoms_raises(self, selection):
+        """
+        Manually provided leaflets must contain only the head group atoms defined in 'heads'
+        """
+        leaflet_select = [selection.format("1:252"), selection.format("361:612")]
+        with pytest.raises(ValueError, match="must contain only the head group atoms"):
+            self._new_analysis(leaflet_select=leaflet_select)
+
     def test_get_resids(self, analysis):
         """
         Unit test of get_resids function
