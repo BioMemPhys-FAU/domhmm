@@ -174,6 +174,18 @@ gmx trjconv -f traj_comp.xtc -s topol.tpr -n membrane.ndx -o traj_centered.xtc -
 - `-pbc mol` makes all molecules whole and `-center` places the center of the membrane in the center of the box.
 - Use `traj_centered.xtc` together with `topol.tpr` to create the MDAnalysis universe.
 
+### Assumptions and limitations
+
+Violating the following assumptions does not always produce an error message, but can silently lead to wrong results. See the [Assumptions and Limitations](https://domhmm.readthedocs.io/en/latest/limitations.html) page of the documentation for details.
+
+- **Planar bilayer** with its normal parallel to the z-axis and exactly two leaflets. Curved, buckled or strongly undulating membranes and vesicles are not supported.
+- **Rectangular simulation box.** Triclinic boxes are not supported by the area per lipid calculation.
+- **One head group atom per lipid.** `heads` and `sterol_heads` must select exactly one atom per residue (e.g., `PO4` in Martini, `P` in CHARMM36).
+- **Manual leaflet selections** (`leaflet_select` as a list) must contain only these head group atoms (no sterols, no other lipid atoms), with the upper leaflet first.
+- **Automatic leaflet assignment** relies on MDAnalysis' `LeafletFinder` and requires two separated, connected leaflets. It can fail for membranes with pores, lipids undergoing flip-flop, or an unsuitable `cutoff` in `leaflet_kwargs`. Leaflet `0` is always the upper leaflet.
+- **Leaflet update intervals.** `lipid_leaflet_rate` (default `None`, i.e. assigned once) and `sterol_leaflet_rate` (default `1`, i.e. every analysed frame) must be positive integers.
+- **Transmembrane proteins** are represented by the center of a compact group of atoms per leaflet (`tmd_protein_list`); they occupy area in the tessellation but are not classified.
+
 ### Example Script
 You can use the DomHMM library like in this example script
 ```
