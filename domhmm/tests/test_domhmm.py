@@ -5,81 +5,61 @@ import os
 import pickle
 import sys
 
-import MDAnalysis as mda
 import numpy as np
 import pytest
 
 import domhmm
+from . import utils
 
-error_tolerance = 0.001
+ERROR_TOLERANCE = 0.001
 
 
 class TestDomhmm:
+    """
+    Tests for the DomHMM PropertyCalculation workflow on a coarse-grained DPPC/DIPC/CHOL membrane.
+    """
 
     @pytest.fixture(scope="function")
     def universe(self):
         """
         MDA universe of test environment
         """
-        test_dir = os.path.dirname(__file__)
-        path2xtc = os.path.join(test_dir, "data/md_center_mol_last2mus.xtc")
-        path2tpr = os.path.join(test_dir, "data/mem.tpr")
-        uni = mda.Universe(path2tpr, path2xtc)
-        return uni
+        return utils.make_universe()
 
     @staticmethod
     def domhmm_test_inputs():
         """
         General inputs for all DomHMM PropertyCalculation class
         """
-        membrane_select = "resname DPPC DIPC CHOL"
-        heads = {"DPPC": "PO4",
-                 "DIPC": "PO4"}
-        tails = {"DPPC": [["C1B", "C2B", "C3B", "C4B"], ["C1A", "C2A", "C3A", "C4A"]],
-                 "DIPC": [["C1B", "D2B", "D3B", "C4B"], ["C1A", "D2A", "D3A", "C4A"]]}
-        sterol_heads = {"CHOL": "ROH"}
-        sterol_tails = {"CHOL": ["ROH", "C1"]}
-        return membrane_select, heads, tails, sterol_heads, sterol_tails
-
+        return {**utils.default_inputs(), "leaflet_select": "auto"}
     @pytest.fixture(scope="function")
     def analysis(self, universe):
         """
         Standard analysis options
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
+        default_inputs = self.domhmm_test_inputs()
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                           leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                          membrane_select=membrane_select,
-                                          leaflet_select="auto",
-                                          heads=heads,
-                                          sterol_heads=sterol_heads,
-                                          sterol_tails=sterol_tails,
-                                          tails=tails,
+                                          **default_inputs,
                                           result_plots=True)
     @pytest.fixture(scope="function")
     def analysis_no_sterol(self, universe):
         """
         Analysis option without sterol in membrane simulation
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
-        membrane_select = "resname DPPC DIPC"
-        sterol_heads = {}
-        sterol_tails = {}
+        default_inputs = self.domhmm_test_inputs()
+        default_inputs["membrane_select"] = "resname DPPC DIPC"
+        default_inputs.pop("sterol_heads")
+        default_inputs.pop("sterol_tails")
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
-                                          membrane_select=membrane_select,
-                                          leaflet_select="auto",
-                                          heads=heads,
-                                          sterol_heads=sterol_heads,
-                                          sterol_tails=sterol_tails,
-                                          tails=tails,
-                                          result_plots=False)
+                                          **default_inputs)
 
     @pytest.fixture(scope="function")
     def analysis_reuse_hmm_model(self, universe):
         """
         Analysis option with reusing of HMM models
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
+        default_inputs = self.domhmm_test_inputs()
         test_dir = os.path.dirname(__file__)
         with open(os.path.join(test_dir, "data/symmetric_hmm.pickle"), "rb") as f:
             trained_hmm = pickle.load(f)
@@ -87,35 +67,25 @@ class TestDomhmm:
         mock_tmd_protein_list = [{"0": "resid 1 and name NC3 PO4 GL1", "1": "resid 361 and name NC3 PO4 GL1"}]
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                           leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                          membrane_select=membrane_select,
-                                          leaflet_select="auto",
-                                          heads=heads,
-                                          sterol_heads=sterol_heads,
-                                          sterol_tails=sterol_tails,
-                                          tails=tails,
                                           tmd_protein_list=mock_tmd_protein_list,
                                           lipid_leaflet_rate=2,
                                           result_plots=True,
                                           save_plots=True,
-                                          trained_hmms=trained_hmm)
+                                          trained_hmms=trained_hmm,
+                                          **default_inputs)
 
     @pytest.fixture(scope="function")
     def analysis_asymmetric(self, universe):
         """
         Analysis option with asymmetric membrane simulation
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
+        default_inputs = self.domhmm_test_inputs()
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                           leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                          membrane_select=membrane_select,
-                                          leaflet_select="auto",
-                                          heads=heads,
-                                          sterol_heads=sterol_heads,
-                                          sterol_tails=sterol_tails,
-                                          tails=tails,
                                           verbose=True,
                                           result_plots=False,
-                                          asymmetric_membrane=True)
+                                          asymmetric_membrane=True,
+                                          **default_inputs)
 
     @pytest.fixture(scope="class")
     def apl_results(self):
@@ -206,8 +176,8 @@ class TestDomhmm:
             # Calculate center of geometry of three backbone atoms for both leaflets
             tmd_upper_coor_xy = np.array([analysis.pbc_center(bb) for bb in analysis.tmd_protein["0"]])
             tmd_lower_coor_xy = np.array([analysis.pbc_center(bb) for bb in analysis.tmd_protein["1"]])
-            assert np.allclose(tmd_upper_coor_xy, [[78.333336, 104.46667, 75.333336]], atol=error_tolerance, rtol=0)
-            assert np.allclose(tmd_lower_coor_xy, [[81.066666, 76.9, 24.433332]], atol=error_tolerance, rtol=0)
+            assert np.allclose(tmd_upper_coor_xy, [[78.333336, 104.46667, 75.333336]], atol=ERROR_TOLERANCE, rtol=0)
+            assert np.allclose(tmd_lower_coor_xy, [[81.066666, 76.9, 24.433332]], atol=ERROR_TOLERANCE, rtol=0)
 
         if test_type == "analysis_no_sterol":
             assert len(analysis.results['HMM_Pred']) == 2
@@ -256,15 +226,15 @@ class TestDomhmm:
         Unit test of calculation of order parameter function
         """
         result = []
-        for chain, tail in analysis.resid_tails_selection.items():
+        for _, tail in analysis.resid_tails_selection.items():
             s_cc = analysis.calc_order_parameter(tail)
             result.append(s_cc)
-        for i, (resname, tail) in enumerate(analysis.sterol_tails_selection.items()):
+        for tail in analysis.sterol_tails_selection.values():
             s_cc = analysis.calc_order_parameter(tail)
             result.append(s_cc)
-        assert np.allclose(order_parameters_results["SCC_0"], result[0], atol=error_tolerance, rtol=0)
-        assert np.allclose(order_parameters_results["SCC_1"], result[1], atol=error_tolerance, rtol=0)
-        assert np.allclose(order_parameters_results["CHOL"], result[2], atol=error_tolerance, rtol=0)
+        assert np.allclose(order_parameters_results["SCC_0"], result[0], atol=ERROR_TOLERANCE, rtol=0)
+        assert np.allclose(order_parameters_results["SCC_1"], result[1], atol=ERROR_TOLERANCE, rtol=0)
+        assert np.allclose(order_parameters_results["CHOL"], result[2], atol=ERROR_TOLERANCE, rtol=0)
 
     @pytest.mark.parametrize("rates", [{"sterol_leaflet_rate": 5},
                                        {"sterol_leaflet_rate": 3, "lipid_leaflet_rate": 7}])
@@ -272,10 +242,10 @@ class TestDomhmm:
         """
         Leaflet update intervals > 1 must work (previously UnboundLocalError) and keep the assignment between updates
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
-        analysis = domhmm.PropertyCalculation(universe_or_atomgroup=universe, membrane_select=membrane_select,
-                                              leaflet_select="auto", heads=heads, sterol_heads=sterol_heads,
-                                              sterol_tails=sterol_tails, tails=tails, **rates)
+        default_inputs = self.domhmm_test_inputs()
+        analysis = domhmm.PropertyCalculation(universe_or_atomgroup=universe,
+                                              **default_inputs,
+                                              **rates)
         analysis._conclude = lambda: None
         analysis.run(start=0, stop=20)
         assignment = analysis.leaflet_assignment
@@ -326,12 +296,12 @@ class TestDomhmm:
                                                                           frac=analysis.frac)
         lower_vor, lower_apl, lower_pbc_idx = analysis.area_per_lipid_vor(coor_xy=lower_coor_xy, boxdim=boxdim,
                                                                           frac=analysis.frac)
-        assert np.allclose(apl_results["test_upper_vor"].points, upper_vor.points, atol=error_tolerance, rtol=0)
-        assert np.allclose(apl_results["test_upper_apl"], upper_apl, atol=error_tolerance, rtol=0)
-        assert np.allclose(apl_results["test_upper_pbc_idx"], upper_pbc_idx, atol=error_tolerance, rtol=0)
-        assert np.allclose(apl_results["test_lower_vor"].points, lower_vor.points, atol=error_tolerance, rtol=0)
-        assert np.allclose(apl_results["test_lower_apl"], lower_apl, atol=error_tolerance, rtol=0)
-        assert np.allclose(apl_results["test_lower_pbc_idx"], lower_pbc_idx, atol=error_tolerance, rtol=0)
+        assert np.allclose(apl_results["test_upper_vor"].points, upper_vor.points, atol=ERROR_TOLERANCE, rtol=0)
+        assert np.allclose(apl_results["test_upper_apl"], upper_apl, atol=ERROR_TOLERANCE, rtol=0)
+        assert np.allclose(apl_results["test_upper_pbc_idx"], upper_pbc_idx, atol=ERROR_TOLERANCE, rtol=0)
+        assert np.allclose(apl_results["test_lower_vor"].points, lower_vor.points, atol=ERROR_TOLERANCE, rtol=0)
+        assert np.allclose(apl_results["test_lower_apl"], lower_apl, atol=ERROR_TOLERANCE, rtol=0)
+        assert np.allclose(apl_results["test_lower_pbc_idx"], lower_pbc_idx, atol=ERROR_TOLERANCE, rtol=0)
 
     def test_weight_matrix(self, analysis, apl_results, weight_results):
         """
@@ -345,5 +315,5 @@ class TestDomhmm:
                                               coor_xy=upper_coor_xy)
         lower_weight = analysis.weight_matrix(apl_results["test_lower_vor"], pbc_idx=apl_results["test_lower_pbc_idx"],
                                               coor_xy=lower_coor_xy)
-        assert np.allclose(weight_results["test_upper_weight"], upper_weight, atol=error_tolerance, rtol=0)
-        assert np.allclose(weight_results["test_lower_weight"], lower_weight, atol=error_tolerance, rtol=0)
+        assert np.allclose(weight_results["test_upper_weight"], upper_weight, atol=ERROR_TOLERANCE, rtol=0)
+        assert np.allclose(weight_results["test_lower_weight"], lower_weight, atol=ERROR_TOLERANCE, rtol=0)

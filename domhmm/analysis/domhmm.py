@@ -8,9 +8,8 @@ This module contains the :class:`PropertyCalculation` class.
 
 import logging as log
 import sys
-
-import matplotlib.pyplot as plt
 import multiprocessing as mp
+import matplotlib.pyplot as plt
 import numpy as np
 from hmmlearn.hmm import GaussianHMM
 from MDAnalysis.lib.distances import minimize_vectors
@@ -51,8 +50,8 @@ class PropertyCalculation(LeafletAnalysisBase):
         self.results.Getis_Ord = {}
         self.max_tail_len = -1
         for _, each in self.tails.items():
-            if len(each) > self.max_tail_len:
-                self.max_tail_len = len(each)
+            self.max_tail_len = max(self.max_tail_len, len(each))
+
         # Total number of parameters are area per lipid + order parameter for each tail = max_tail_len + 1
         self.results.train = np.zeros(
             (len(self.membrane_unique_resids), self.n_frames, 1 + self.max_tail_len + len(self.sterol_heads)),
@@ -143,7 +142,7 @@ class PropertyCalculation(LeafletAnalysisBase):
             s_cc = self.calc_order_parameter(tail)
             idx = self.get_residue_idx(self.resids_index_map, np.unique(tail.resids))
             self.results.train[idx, self.index, 1 + chain] = s_cc
-        for i, (resname, tail) in enumerate(self.sterol_tails_selection.items()):
+        for i, (_, tail) in enumerate(self.sterol_tails_selection.items()):
             s_cc = self.calc_order_parameter(tail)
             idx = self.get_residue_idx(self.resids_index_map, np.unique(tail.resids))
             # Check s_cc < -0.25 mark as NaN in training data and return indexes of these lipids
@@ -316,8 +315,7 @@ class PropertyCalculation(LeafletAnalysisBase):
             assignment_index = int(self.index / self.lipid_leaflet_rate)
             start_index = assignment_index * self.lipid_leaflet_rate
             end_index = (assignment_index + 1) * self.lipid_leaflet_rate
-            if end_index > self.leaflet_assignment.shape[1]:
-                end_index = self.leaflet_assignment.shape[1]
+            end_index = min(end_index, self.leaflet_assignment.shape[1])
 
             uidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
             lidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
@@ -335,8 +333,7 @@ class PropertyCalculation(LeafletAnalysisBase):
             assignment_index = int(self.index / self.sterol_leaflet_rate)
             start_index = assignment_index * self.sterol_leaflet_rate
             end_index = (assignment_index + 1) * self.sterol_leaflet_rate
-            if end_index > self.leaflet_assignment.shape[1]:
-                end_index = self.leaflet_assignment.shape[1]
+            end_index = min(end_index, self.leaflet_assignment.shape[1])
 
             uidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
             lidx = self.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
@@ -511,7 +508,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                 self.results.train_data_per_type[resname][1] = [upper_leaflet_data, lower_leaflet_data]
                 self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
 
-            for i, (resname, tail) in enumerate(self.sterol_tails_selection.items()):
+            for i, (resname, _) in enumerate(self.sterol_tails_selection.items()):
                 rsn_ids = self.residue_ids[resname]
                 self.results.train_data_per_type[resname][0] = rsn_ids
                 idx = self.get_residue_idx(self.resids_index_map, rsn_ids)
@@ -531,7 +528,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                 self.results.train_data_per_type[resname][1] = self.results.train[idx][:, :, 0:len(tails) + 1]
                 self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
 
-            for i, (resname, tail) in enumerate(self.sterol_tails_selection.items()):
+            for i, (resname, _) in enumerate(self.sterol_tails_selection.items()):
                 rsn_ids = self.residue_ids[resname]
                 self.results.train_data_per_type[resname][0] = rsn_ids
                 idx = resid_dict[resname]
@@ -566,7 +563,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                         gmm = mixture.GaussianMixture(n_components=2, **gmm_kwargs).fit(
                             gmm_data.reshape(-1, features))
                         temp_dict[leaflet] = gmm
-                    log.info(f"Leaflet {leaflet}, {res} Gaussian Mixture Model is trained.")
+                    log.info("Leaflet %s, %s Gaussian Mixture Model is trained.", leaflet, res)
                 self.results["GMM"][res] = temp_dict
             else:
                 gmm_data = data[1]
@@ -575,18 +572,18 @@ class PropertyCalculation(LeafletAnalysisBase):
                     gmm_data = gmm_data[~np.isnan(gmm_data)]
                 gmm = mixture.GaussianMixture(n_components=2, **gmm_kwargs).fit(gmm_data.reshape(-1, features))
                 self.results["GMM"][res] = gmm
-                log.info(f"{res} Gaussian Mixture Model is trained.")
+                log.info("%s Gaussian Mixture Model is trained.", res)
 
         # Check for convergence
         for resname, each in self.results["GMM"].items():
             if self.asymmetric_membrane:
                 if each[0] is not None and not each[0].converged_:
-                    log.warning(f"{resname} lower leaflet Gaussian Mixture Model is not converged.")
+                    log.warning("%s lower leaflet Gaussian Mixture Model is not converged.", resname)
                 if each[1] is not None and not each[1].converged_:
-                    log.warning(f"{resname} upper leaflet Gaussian Mixture Model is not converged.")
+                    log.warning("%s upper leaflet Gaussian Mixture Model is not converged.", resname)
             else:
                 if not each.converged_:
-                    log.warning(f"{resname} Gaussian Mixture Model is not converged.")
+                    log.warning("%s Gaussian Mixture Model is not converged.", resname)
 
     def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
 
@@ -595,8 +592,9 @@ class PropertyCalculation(LeafletAnalysisBase):
         The function should help to spot flaws in the results of the Gaussian Mixture Model.
 
         The Gaussian Mixture Model in DomHMM is trained on a three-dimensional space (1 APL + 2 Acyl chains), hence also
-        its ouput (mean vectors and covariance matrices) are three-dimensional. However, plots in 3 dimensions are rather hard
-        to understand, therefore we plot here the projections of the raw/fitted probability densities on the xz, yz, and xy plane.
+        its ouput (mean vectors and covariance matrices) are three-dimensional. However, plots in 3 dimensions are
+        rather hard to understand, therefore we plot here the projections of the raw/fitted probability densities on the
+         xz, yz, and xy plane.
 
         Parameters
         ----------
@@ -615,17 +613,17 @@ class PropertyCalculation(LeafletAnalysisBase):
 
         # Define parameters that define a grid for the calculations of the fitted distributions
         # The chosen values should cover a wide range of different use cases as long as enough sample data is provided!
-        MIN_APL, MAX_APL, STEP_APL = 0, 200, .5
-        MIN_SCC, MAX_SCC, STEP_SCC = -.55, 1.05, .05
+        min_apl, max_apl, step_apl = 0, 200, .5
+        min_scc, max_scc, step_scc = -.55, 1.05, .05
 
-        x01, y01 = np.mgrid[MIN_APL:MAX_APL:STEP_APL, MIN_SCC:MAX_SCC:STEP_SCC]
-        x2, y2 = np.mgrid[MIN_SCC:MAX_SCC:STEP_SCC, MIN_SCC:MAX_SCC:STEP_SCC]
+        x01, y01 = np.mgrid[min_apl:max_apl:step_apl, min_scc:max_scc:step_scc]
+        x2, y2 = np.mgrid[min_scc:max_scc:step_scc, min_scc:max_scc:step_scc]
 
         xy01 = np.dstack((x01, y01))
         xy2 = np.dstack((x2, y2))
 
-        apl_bins = np.linspace(MIN_APL, MAX_APL, int(np.round((MAX_APL - MIN_APL) / 1 + 1)))
-        scc_bins = np.linspace(MIN_SCC, MAX_SCC, int(np.round((MAX_SCC - MIN_SCC) / 0.025 + 1)))
+        apl_bins = np.linspace(min_apl, max_apl, int(np.round((max_apl - min_apl) / 1 + 1)))
+        scc_bins = np.linspace(min_scc, max_scc, int(np.round((max_scc - min_scc) / 0.025 + 1)))
 
         # Define colors for the markers that mark the fitted means of the Gaussians
         cx = ["crimson", "cyan"]
@@ -662,7 +660,7 @@ class PropertyCalculation(LeafletAnalysisBase):
             # Calculate and display fitted distributions
             # Iterate over both Gaussian distributions
             for i in range(2):
-                # -------------------------------------------------------GMM-------------------------------------------------------
+                # -------------------------------------------------------GMM--------------------------------------------
 
                 # Area per Lipid (0) - Scc Chain A (1)
                 z0 = stats.multivariate_normal(gmm_model.means_[i][0:2], gmm_model.covariances_[i][:2, :2]).pdf(
@@ -688,7 +686,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                 ax[2].scatter(gmm_model.means_[i][1], gmm_model.means_[i][2], marker="x", s=100, zorder=100,
                               color=cx[i])
 
-                # -------------------------------------------------------HMM-------------------------------------------------------
+                # -------------------------------------------------------HMM--------------------------------------------
 
                 # Area per Lipid (0) - Scc Chain A (1)
                 z0 = stats.multivariate_normal(hmm_model.means_[i][0:2], hmm_model.covars_[i][:2, :2]).pdf(xy01)
@@ -713,11 +711,12 @@ class PropertyCalculation(LeafletAnalysisBase):
                               zorder=100, edgecolor=cx_hmm[i])
 
             # Set ticks on the y axis
-            for i in range(3): ax[i].set_yticks([-0.5, 0, 0.5, 1], [r"$-0.5$", r"$0$", r"$0.5$", r"$1$"])
+            for i in range(3):
+                ax[i].set_yticks([-0.5, 0, 0.5, 1], [r"$-0.5$", r"$0$", r"$0.5$", r"$1$"])
 
             # Set ticks on the x axis
-            ax[0].set_xticks(np.linspace(MIN_APL, MAX_APL, int(np.round((MAX_APL - MIN_APL) / 25 + 1))))
-            ax[1].set_xticks(np.linspace(MIN_APL, MAX_APL, int(np.round((MAX_APL - MIN_APL) / 25 + 1))))
+            ax[0].set_xticks(np.linspace(min_apl, max_apl, int(np.round((max_apl - min_apl) / 25 + 1))))
+            ax[1].set_xticks(np.linspace(min_apl, max_apl, int(np.round((max_apl - min_apl) / 25 + 1))))
             ax[2].set_xticks([-0.5, 0, 0.5, 1], [r"$-0.5$", r"$0$", r"$0.5$", r"$1$"])
 
             # Label y axis
@@ -759,7 +758,7 @@ class PropertyCalculation(LeafletAnalysisBase):
             # Calculate and display fitted distributions
             # Iterate over both Gaussian distributions
             for i in range(2):
-                # -------------------------------------------------------GMM-------------------------------------------------------
+                # -------------------------------------------------------GMM--------------------------------------------
 
                 z0 = stats.multivariate_normal(gmm_model.means_[i], gmm_model.covariances_[i]).pdf(xy01)
                 ax.contour(x01, y01, z0, colors=[cx[i]], alpha=0.2, linewidths=2.25, zorder=25)
@@ -770,7 +769,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                            color=cx[i],
                            label=f"GMM Mean {i}")
 
-                # -------------------------------------------------------HMM-------------------------------------------------------
+                # -------------------------------------------------------HMM--------------------------------------------
 
                 z0 = stats.multivariate_normal(hmm_model.means_[i], hmm_model.covars_[i]).pdf(xy01)
                 ax.contour(x01, y01, z0, colors=[cx_hmm[i]], alpha=0.2, zorder=50, linewidths=1.25)
@@ -782,7 +781,7 @@ class PropertyCalculation(LeafletAnalysisBase):
 
             # Set ticks on the x and y axis
             ax.set_yticks([-0.5, 0, 0.5, 1], [r"$-0.5$", r"$0$", r"$0.5$", r"$1$"])
-            ax.set_xticks(np.linspace(MIN_APL, MAX_APL, int(np.round((MAX_APL - MIN_APL) / 25 + 1))))
+            ax.set_xticks(np.linspace(min_apl, max_apl, int(np.round((max_apl - min_apl) / 25 + 1))))
 
             # Label the x and y axis
             yl = ax.set_ylabel(r"$p(P_2)$", labelpad=-7, fontsize=18)
@@ -800,9 +799,9 @@ class PropertyCalculation(LeafletAnalysisBase):
 
             extra_artists = (xl, yl, lg, st)
 
-        # ---------------------------------------------------------Save---------------------------------------------------------
+        # ---------------------------------------------------------Save-------------------------------------------------
 
-        save_kwargs = dict(dpi=300, transparent=True, bbox_extra_artists=extra_artists, bbox_inches="tight")
+        save_kwargs = {"dpi": 300, "transparent": True, "bbox_extra_artists": extra_artists, "bbox_inches": "tight"}
         if pdf is not None:
             pdf.savefig(fig, **save_kwargs)
         else:
@@ -840,7 +839,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                         temp_dict[leaflet] = hmm
                     else:
                         temp_dict[leaflet] = None
-                    log.info(f"Leaflet {leaflet}, {resname} Gaussian Hidden Markov Model is trained.")
+                    log.info("Leaflet %s, %s Gaussian Hidden Markov Model is trained.", leaflet, resname)
                 self.results["HMM"][resname] = temp_dict
             else:
                 hmm_data = data[1]
@@ -850,7 +849,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                 hmm = self.fit_hmm(data=hmm_data, gmm=self.results["GMM"][resname], hmm_kwargs=hmm_kwargs,
                                    n_repeats=self.n_init_hmm)
                 self.results["HMM"][resname] = hmm
-                log.info(f"{resname} Gaussian Hidden Markov Model is trained.")
+                log.info("%s Gaussian Hidden Markov Model is trained.", resname)
         if self.result_plots:
             # Plot result of hmm
             self.plot_hmm_result()
@@ -1083,7 +1082,8 @@ class PropertyCalculation(LeafletAnalysisBase):
                 predict_data = np.nan_to_num(predict_data, nan=0)
                 # Lengths consists of number of frames and number of residues
                 lengths = np.repeat(shape[1], shape[0])
-                prediction = hmm.predict(predict_data.reshape(-1, shape[2]), lengths=lengths).reshape(shape[0], shape[1])
+                prediction = hmm.predict(predict_data.reshape(-1, shape[2]),
+                                         lengths=lengths).reshape(shape[0], shape[1])
                 prediction = self.hmm_diff_checker(hmm.means_, prediction)
                 # Change flat sterol predictions to 0 (disordered)
                 prediction[mask_flats] = 0
@@ -1113,8 +1113,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         if diff_percents > 0.0:
             # State 0 has lower APL then state 1
             return np.abs(prediction_results - 1)
-        else:
-            return prediction_results
+        return prediction_results
 
     @staticmethod
     def get_residue_idx(resids_index_map, resids):
@@ -1269,8 +1268,8 @@ class PropertyCalculation(LeafletAnalysisBase):
         for step in range(self.n_frames):
 
             # Get the indices of the lipids in leaflet 0 and 1 and their corresponding positions
-            index_dict_0, pos_dict_0 = self.get_leaflet_step_order_index(leaflet=0, step=step)
-            index_dict_1, pos_dict_1 = self.get_leaflet_step_order_index(leaflet=1, step=step)
+            index_dict_0, _ = self.get_leaflet_step_order_index(leaflet=0, step=step)
+            index_dict_1, _ = self.get_leaflet_step_order_index(leaflet=1, step=step)
 
             # Iterate over the lipid types
             for i, rsn in enumerate(self.unique_resnames):
@@ -1402,14 +1401,13 @@ class PropertyCalculation(LeafletAnalysisBase):
         n_frames = self.n_frames
         # Plot %5, %50 and %95 points of frame list
         frame_list = [int(n_frames / 20), int(n_frames / 2), int(n_frames / 1.05)]
-        fig, ax = plt.subplots(1, len(frame_list), figsize=(20, 5))
+        _, ax = plt.subplots(1, len(frame_list), figsize=(20, 5))
 
         # Iterate over three frames illustrate the clustering results
         for k, i in enumerate(frame_list):
             order_states_0 = self.get_leaflet_step_order(0, i)
 
             # Clustering
-            # ----------------------------------------------------------------------------------------------------------------------
             core_lipids = self.assign_core_lipids(weight_matrix_f=self.results["upper_weight_all"][i],
                                                   g_star_i_f=self.results['Getis_Ord'][0]['g_star_i_0'][i],
                                                   order_states_f=order_states_0,
@@ -1421,10 +1419,9 @@ class PropertyCalculation(LeafletAnalysisBase):
                                                     core_lipids=core_lipids)
 
             # Plot coordinates
-            # ----------------------------------------------------------------------------------------------------------------------
             residue_indexes, positions = self.get_leaflet_step_order_index(leaflet=0, step=i)
 
-            for resname, index in residue_indexes.items():
+            for resname, _ in residue_indexes.items():
                 ax[k].scatter(positions[resname][:, 0],
                               positions[resname][:, 1], marker="s", alpha=1, s=5, label=resname)
 
@@ -1432,7 +1429,7 @@ class PropertyCalculation(LeafletAnalysisBase):
             colors = plt.cm.nipy_spectral(np.linspace(0, 1.0, len(clusters.values())))
 
             # Goto correct frame of the trajectory
-            self.universe.trajectory[self.start:self.stop:self.step][i]
+            _ = self.universe.trajectory[self.start:self.stop:self.step][i]
 
             # Prepare positions for cluster plotting
             leaflet_assignment_mask = self.leaflet_assignment[:, i] == 0
@@ -1527,7 +1524,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                 }
                 tasks.append((i, j, frame_data))
 
-        log.info(f"{mp.cpu_count()} CPU cores will be used for hierarchical clustering")
+        log.info("%d CPU cores will be used for hierarchical clustering", mp.cpu_count())
         with mp.Pool(processes=mp.cpu_count()) as pool:
             results = list(tqdm(pool.imap(self._process_frame_leaflet, tasks), total=len(tasks)))
 

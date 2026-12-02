@@ -131,7 +131,7 @@ jobs:
       run: |
         which pip
         which python
-        pip install pylint mdanalysis
+        pip install "pylint>=4,<5" ".[test]"
 
     - name: Run Pylint
       env:

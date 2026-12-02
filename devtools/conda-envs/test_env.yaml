@@ -13,6 +13,11 @@ dependencies:
   # Functionality
   - hmmlearn
   - networkx
+  - matplotlib-base
+  - numpy
+  - scikit-learn
+  - scipy
+  - tqdm
 
   # Testing
   - pytest

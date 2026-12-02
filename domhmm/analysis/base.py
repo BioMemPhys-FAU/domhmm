@@ -114,10 +114,10 @@ class LeafletAnalysisBase(AnalysisBase):
             hmm_kwargs: Union[None, dict] = None,
             leaflet_kwargs: Dict[str, Any] = None,
             leaflet_select: Union[None, "AtomGroup", str, list] = None,
-            heads: Dict[str, Any] = {},
-            tails: Dict[str, Any] = {},
-            sterol_heads: Dict[str, Any] = {},
-            sterol_tails: Dict[str, Any] = {},
+            heads: Dict[str, Any] = None,
+            tails: Dict[str, Any] = None,
+            sterol_heads: Dict[str, Any] = None,
+            sterol_tails: Dict[str, Any] = None,
             tmd_protein_list: Union[None, "AtomGroup", str, list] = None,
             frac: float = 0.5,
             p_value: float = 0.05,
@@ -126,7 +126,7 @@ class LeafletAnalysisBase(AnalysisBase):
             asymmetric_membrane: bool = False,
             verbose: bool = False,
             result_plots: bool = False,
-            trained_hmms: Dict[str, Any] = {},
+            trained_hmms: Dict[str, Any] = None,
             n_init_hmm: int = 2,
             do_clustering: bool = True,
             parallel_clustering: bool = False,
@@ -145,10 +145,10 @@ class LeafletAnalysisBase(AnalysisBase):
         self.membrane_unique_resids = np.unique(self.membrane.resids)
         self.resids_index_map = {resid: idx for idx, resid in enumerate(self.membrane_unique_resids)}
         self.index_resid_map = {idx: resid for idx, resid in enumerate(self.membrane_unique_resids)}
-        self.heads = heads
-        self.tails = tails
-        self.sterol_heads = sterol_heads
-        self.sterol_tails = sterol_tails
+        self.heads = {} if heads is None else heads
+        self.tails = {} if tails is None else tails
+        self.sterol_heads = {} if sterol_heads is None else sterol_heads
+        self.sterol_tails = {} if sterol_tails is None else sterol_tails
         self.lipid_leaflet_rate = self._check_rate(lipid_leaflet_rate, "lipid_leaflet_rate", allow_none=True)
         self.sterol_leaflet_rate = self._check_rate(sterol_leaflet_rate, "sterol_leaflet_rate", allow_none=False)
         self.frac = frac
@@ -160,12 +160,14 @@ class LeafletAnalysisBase(AnalysisBase):
         self.n_init_hmm = n_init_hmm
         self.do_clustering = do_clustering
         self.parallel_clustering = parallel_clustering
+        trained_hmms = {} if trained_hmms is None else trained_hmms
 
         assert heads.keys() == tails.keys(), "Heads and tails don't contain same residue names"
         if leaflet_kwargs is not None:
             self.leaflet_kwargs = leaflet_kwargs
         else:
-            select_str_list = [f"(name {head_str} and resname {residue_str})" for residue_str, head_str in heads.items()]
+            select_str_list = [f"(name {head_str} and resname {residue_str})"
+                               for residue_str, head_str in heads.items()]
             select_str = " or ".join(select_str_list)
             self.leaflet_kwargs = {"select": select_str, "pbc": True}
 
@@ -197,7 +199,7 @@ class LeafletAnalysisBase(AnalysisBase):
                 "No leaflet assigned! Please provide a list containing either two MDAnalysis.AtomGroup objects, "
                 "two valid MDAnalysis selection strings, or 'auto' to trigger automatic leaflet assignment.")
 
-        elif isinstance(leaflet_select, list):
+        if isinstance(leaflet_select, list):
             # If the argument leaflet_select is a list, the user specified their own leaflet selection. The code
             # checks if there are exactly two groups and raises an assertion if not. It then stores the provided
             # AtomGroup in a dictionary, or creates the AtomGroup with a provided selection string and stores it in
@@ -227,13 +229,11 @@ class LeafletAnalysisBase(AnalysisBase):
                     raise ValueError("Please provide an MDAnalysis.AtomGroup or a valid MDAnalysis selection string!")
 
                 # Iterate over sterol compounds and check if it is part of the phospholipid leaflet assignment
-                for rsn, atoms in self.sterol_heads.items():
+                for rsn, _ in self.sterol_heads.items():
                     if rsn in self.leaflet_selection_no_sterol[str(i)].residues.resnames:
                         raise ValueError(
                             f"Sterol {rsn} should not be part of the initial leaflet identification! Sterols will be "
                             f"assigned automatically.")
-                    else:
-                        pass
 
             # Manual leaflet selections must contain exactly the head group atoms defined in 'heads'
             self.check_manual_leaflets(self.leaflet_selection_no_sterol)
@@ -352,7 +352,7 @@ class LeafletAnalysisBase(AnalysisBase):
                         except Exception as hmmerror:
                             raise ValueError(
                                 f"HMM check failed with {hmmerror}! Could not sample a single point from the provided "
-                                f"HMM for lipid {lipid} in leaflet {leaflet}. Check your model!")
+                                f"HMM for lipid {lipid} in leaflet {leaflet}. Check your model!") from hmmerror
 
                 # If everthing works until here, it is assumed that all provided HMMs are valid and can be used later on
                 self.trained_hmms = trained_hmms
@@ -375,7 +375,7 @@ class LeafletAnalysisBase(AnalysisBase):
                     except sklearn.exceptions.NotFittedError as hmmerror:
                         raise ValueError(
                             f"HMM check failed with {hmmerror}! Could not sample a single point from the provided HMM "
-                            f"for lipid {lipid} in leaflet {leaflet}. Check your model!")
+                            f"for lipid {lipid}. Check your model!") from hmmerror
 
                 # If everthing works until here, it is assumed that all provided HMMs are valid and can be used later on
                 self.trained_hmms = trained_hmms
@@ -593,9 +593,10 @@ class LeafletAnalysisBase(AnalysisBase):
         n_wrong = int(np.sum(rel_z(upper) < 0) + np.sum(rel_z(lower) > 0))
         if dz < 0 or n_wrong > 0:
             log.warning(
-                f"Frame {self.universe.trajectory.ts.frame}: leaflet assignment may be wrong. Leaflet '0' (upper) lies "
-                f"{dz:.1f} A above leaflet '1' (lower) and {n_wrong} head group(s) lie on the wrong side of the "
-                f"bilayer midplane. Check 'leaflet_kwargs' or provide the leaflets via 'leaflet_select'.")
+                "Frame %d: leaflet assignment may be wrong. Leaflet '0' (upper) lies "
+                "%.1f A above leaflet '1' (lower) and %d head group(s) lie on the wrong side of the "
+                "bilayer midplane. Check 'leaflet_kwargs' or provide the leaflets via 'leaflet_select'.",
+                self.universe.trajectory.ts.frame, dz, n_wrong)
         return n_wrong
 
     def get_leaflets_sterol(self):
