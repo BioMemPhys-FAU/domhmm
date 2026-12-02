@@ -126,7 +126,7 @@ class LeafletAnalysisBase(AnalysisBase):
             asymmetric_membrane: bool = False,
             verbose: bool = False,
             result_plots: bool = False,
-            trained_hmms: Dict[str, Any] = {},
+            trained_hmms: Dict[str, Any] = None,
             n_init_hmm: int = 2,
             do_clustering: bool = True,
             parallel_clustering: bool = False,
@@ -160,6 +160,7 @@ class LeafletAnalysisBase(AnalysisBase):
         self.n_init_hmm = n_init_hmm
         self.do_clustering = do_clustering
         self.parallel_clustering = parallel_clustering
+        trained_hmms = {} if trained_hmms is None else trained_hmms
 
         assert heads.keys() == tails.keys(), "Heads and tails don't contain same residue names"
         if leaflet_kwargs is not None:

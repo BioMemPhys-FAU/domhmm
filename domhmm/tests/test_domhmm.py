@@ -5,11 +5,11 @@ import os
 import pickle
 import sys
 
-import MDAnalysis as mda
 import numpy as np
 import pytest
 
 import domhmm
+from . import utils
 
 ERROR_TOLERANCE = 0.001
 
@@ -24,65 +24,42 @@ class TestDomhmm:
         """
         MDA universe of test environment
         """
-        test_dir = os.path.dirname(__file__)
-        path2xtc = os.path.join(test_dir, "data/md_center_mol_last2mus.xtc")
-        path2tpr = os.path.join(test_dir, "data/mem.tpr")
-        uni = mda.Universe(path2tpr, path2xtc)
-        return uni
+        return utils.make_universe()
 
     @staticmethod
     def domhmm_test_inputs():
         """
         General inputs for all DomHMM PropertyCalculation class
         """
-        membrane_select = "resname DPPC DIPC CHOL"
-        heads = {"DPPC": "PO4",
-                 "DIPC": "PO4"}
-        tails = {"DPPC": [["C1B", "C2B", "C3B", "C4B"], ["C1A", "C2A", "C3A", "C4A"]],
-                 "DIPC": [["C1B", "D2B", "D3B", "C4B"], ["C1A", "D2A", "D3A", "C4A"]]}
-        sterol_heads = {"CHOL": "ROH"}
-        sterol_tails = {"CHOL": ["ROH", "C1"]}
-        return membrane_select, heads, tails, sterol_heads, sterol_tails
-
+        return {**utils.default_inputs(), "leaflet_select": "auto"}
     @pytest.fixture(scope="function")
     def analysis(self, universe):
         """
         Standard analysis options
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
+        default_inputs = self.domhmm_test_inputs()
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                           leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                          membrane_select=membrane_select,
-                                          leaflet_select="auto",
-                                          heads=heads,
-                                          sterol_heads=sterol_heads,
-                                          sterol_tails=sterol_tails,
-                                          tails=tails,
+                                          **default_inputs,
                                           result_plots=True)
     @pytest.fixture(scope="function")
     def analysis_no_sterol(self, universe):
         """
         Analysis option without sterol in membrane simulation
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
-        membrane_select = "resname DPPC DIPC"
-        sterol_heads = {}
-        sterol_tails = {}
+        default_inputs = self.domhmm_test_inputs()
+        default_inputs["membrane_select"] = "resname DPPC DIPC"
+        default_inputs.pop("sterol_heads")
+        default_inputs.pop("sterol_tails")
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
-                                          membrane_select=membrane_select,
-                                          leaflet_select="auto",
-                                          heads=heads,
-                                          sterol_heads=sterol_heads,
-                                          sterol_tails=sterol_tails,
-                                          tails=tails,
-                                          result_plots=False)
+                                          **default_inputs)
 
     @pytest.fixture(scope="function")
     def analysis_reuse_hmm_model(self, universe):
         """
         Analysis option with reusing of HMM models
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
+        default_inputs = self.domhmm_test_inputs()
         test_dir = os.path.dirname(__file__)
         with open(os.path.join(test_dir, "data/symmetric_hmm.pickle"), "rb") as f:
             trained_hmm = pickle.load(f)
@@ -90,35 +67,25 @@ class TestDomhmm:
         mock_tmd_protein_list = [{"0": "resid 1 and name NC3 PO4 GL1", "1": "resid 361 and name NC3 PO4 GL1"}]
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                           leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                          membrane_select=membrane_select,
-                                          leaflet_select="auto",
-                                          heads=heads,
-                                          sterol_heads=sterol_heads,
-                                          sterol_tails=sterol_tails,
-                                          tails=tails,
                                           tmd_protein_list=mock_tmd_protein_list,
                                           lipid_leaflet_rate=2,
                                           result_plots=True,
                                           save_plots=True,
-                                          trained_hmms=trained_hmm)
+                                          trained_hmms=trained_hmm,
+                                          **default_inputs)
 
     @pytest.fixture(scope="function")
     def analysis_asymmetric(self, universe):
         """
         Analysis option with asymmetric membrane simulation
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
+        default_inputs = self.domhmm_test_inputs()
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                           leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                          membrane_select=membrane_select,
-                                          leaflet_select="auto",
-                                          heads=heads,
-                                          sterol_heads=sterol_heads,
-                                          sterol_tails=sterol_tails,
-                                          tails=tails,
                                           verbose=True,
                                           result_plots=False,
-                                          asymmetric_membrane=True)
+                                          asymmetric_membrane=True,
+                                          **default_inputs)
 
     @pytest.fixture(scope="class")
     def apl_results(self):
@@ -275,10 +242,10 @@ class TestDomhmm:
         """
         Leaflet update intervals > 1 must work (previously UnboundLocalError) and keep the assignment between updates
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.domhmm_test_inputs()
-        analysis = domhmm.PropertyCalculation(universe_or_atomgroup=universe, membrane_select=membrane_select,
-                                              leaflet_select="auto", heads=heads, sterol_heads=sterol_heads,
-                                              sterol_tails=sterol_tails, tails=tails, **rates)
+        default_inputs = self.domhmm_test_inputs()
+        analysis = domhmm.PropertyCalculation(universe_or_atomgroup=universe,
+                                              **default_inputs,
+                                              **rates)
         analysis._conclude = lambda: None
         analysis.run(start=0, stop=20)
         assignment = analysis.leaflet_assignment

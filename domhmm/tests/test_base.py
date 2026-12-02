@@ -3,13 +3,12 @@ Unit and regression test for the domhmm package.
 """
 
 import logging
-import os
 
-import MDAnalysis as mda
 import numpy as np
 import pytest
 
 from ..analysis import base
+from . import utils
 
 
 class TestBase:
@@ -21,48 +20,25 @@ class TestBase:
         """
         MDA universe of test environment
         """
-        test_dir = os.path.dirname(__file__)
-        path2xtc = os.path.join(test_dir, "data/md_center_mol_last2mus.xtc")
-        path2tpr = os.path.join(test_dir, "data/mem.tpr")
-        uni = mda.Universe(path2tpr, path2xtc)
-        return uni
-
-    @staticmethod
-    def base_test_inputs():
-        """
-        General inputs for all DomHMM PropertyCalculation class
-        """
-        membrane_select = "resname DPPC DIPC CHOL"
-        heads = {"DPPC": "PO4",
-                 "DIPC": "PO4"}
-        tails = {"DPPC": [["C1B", "C2B", "C3B", "C4B"], ["C1A", "C2A", "C3A", "C4A"]],
-                 "DIPC": [["C1B", "D2B", "D3B", "C4B"], ["C1A", "D2A", "D3A", "C4A"]]}
-        sterol_heads = {"CHOL": "ROH"}
-        sterol_tails = {"CHOL": ["ROH", "C1"]}
-        return membrane_select, heads, tails, sterol_heads, sterol_tails
+        return utils.make_universe()
 
     @pytest.fixture(scope="class")
     def analysis(self, universe):
         """
         Standard analysis options
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        default_inputs = utils.default_inputs()
 
         return base.LeafletAnalysisBase(universe_or_atomgroup=universe,
                                         leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                        membrane_select=membrane_select,
                                         leaflet_select="auto",
-                                        heads=heads,
-                                        sterol_heads=sterol_heads,
-                                        sterol_tails=sterol_tails,
-                                        tails=tails)
+                                        **default_inputs)
 
     def test_gmm_hmm_input(self, universe):
         """
         Analysis option with GMM and HMM arguments
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
-
+        default_inputs = utils.default_inputs()
         gmm_kwargs = {"tol": 1E-4, "init_params": 'k-means++', "verbose": 0,
                       "max_iter": 10000, "n_init": 20,
                       "warm_start": False, "covariance_type": "full"}
@@ -75,12 +51,8 @@ class TestBase:
                                             leaflet_kwargs={"select": "name PO4", "pbc": True},
                                             gmm_kwargs=gmm_kwargs,
                                             hmm_kwargs=hmm_kwargs,
-                                            membrane_select=membrane_select,
                                             leaflet_select="auto",
-                                            heads=heads,
-                                            sterol_heads=sterol_heads,
-                                            sterol_tails=sterol_tails,
-                                            tails=tails)
+                                            **default_inputs)
 
         assert analysis.membrane_unique_resids.size == 720
         assert (analysis.unique_resnames == ['DPPC', 'DIPC', 'CHOL']).all()
@@ -91,108 +63,56 @@ class TestBase:
         """
         Testing leaflet_select parameter's exceptions
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        default_inputs = utils.default_inputs()
+        default_inputs["leaflet_kwargs"] = {"select": "name PO4", "pbc": True}
+        default_inputs["universe_or_atomgroup"] = universe
         # Catch errors for wrong leaflet selection option
         # Test wrong string input (anything except "auto")
         leaflet_select = "Wrong String"
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select=leaflet_select,
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tails=tails)
+            base.LeafletAnalysisBase(leaflet_select=leaflet_select, **default_inputs)
         # Test single element list (two needed for both upper and lower leaflet)
         leaflet_select = ["Single Leaflet"]
         with pytest.raises(AssertionError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select=leaflet_select,
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tails=tails)
+            base.LeafletAnalysisBase(leaflet_select=leaflet_select, **default_inputs)
         # Test wrong type list (either string or AtomGroup is required)
         leaflet_select = [[1], [2]]
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select=leaflet_select,
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tails=tails)
+            base.LeafletAnalysisBase(leaflet_select=leaflet_select, **default_inputs)
         # Test wrong MDA query strings for both leaflet
         leaflet_select = ["Wrong MDA", "Query"]
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select=leaflet_select,
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tails=tails)
+            base.LeafletAnalysisBase(leaflet_select=leaflet_select, **default_inputs)
         # Test sterol involment (only lipids in leaflet selection)
         leaflet_select = ["resname CHOL", "resname CHOL"]
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select=leaflet_select,
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tails=tails)
+            base.LeafletAnalysisBase(leaflet_select=leaflet_select, **default_inputs)
 
     def test_leaflet_select_parameter(self, universe):
         """
         Testing leaflet_select parameter
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        default_inputs = utils.default_inputs()
+        default_inputs["universe_or_atomgroup"] = universe
         # With MDA Query String
         leaflet_select = ["resid 1:252 and name PO4", "resid 361:612 and name PO4"]
-        leaflets_query_string = base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                 leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                 membrane_select=membrane_select,
-                                 leaflet_select=leaflet_select,
-                                 heads=heads,
-                                 sterol_heads=sterol_heads,
-                                 sterol_tails=sterol_tails,
-                                 tails=tails).leaflet_selection_no_sterol
+        leaflets_query_string = base.LeafletAnalysisBase(leaflet_kwargs={"select": "name PO4", "pbc": True},
+                                                         leaflet_select=leaflet_select,
+                                                         **default_inputs).leaflet_selection_no_sterol
         # With MDA Atom Group
         upper_leaflet = universe.select_atoms("resid 1:252 and name PO4")
         lower_leaflet = universe.select_atoms("resid 361:612 and name PO4")
         leaflet_select = [upper_leaflet, lower_leaflet]
-        leaflets_atom_group = base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                 leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                 membrane_select=membrane_select,
-                                 leaflet_select=leaflet_select,
-                                 heads=heads,
-                                 sterol_heads=sterol_heads,
-                                 sterol_tails=sterol_tails,
-                                 tails=tails).leaflet_selection_no_sterol
+        leaflets_atom_group = base.LeafletAnalysisBase(leaflet_kwargs={"select": "name PO4", "pbc": True},
+                                                       leaflet_select=leaflet_select,
+                                                       **default_inputs).leaflet_selection_no_sterol
         # With auto option and without leaflet kwargs
-        leaflets_auto = base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                 membrane_select=membrane_select,
-                                 leaflet_select="auto",
-                                 heads=heads,
-                                 sterol_heads=sterol_heads,
-                                 sterol_tails=sterol_tails,
-                                 tails=tails).leaflet_selection_no_sterol
+        leaflets_auto = base.LeafletAnalysisBase(leaflet_select="auto",
+                                                 **default_inputs).leaflet_selection_no_sterol
         # With auto option and with leaflet kwargs
-        leaflets_auto_w_kwargs = base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                                 membrane_select=membrane_select,
-                                                 leaflet_select="auto",
-                                                 leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                                 heads=heads,
-                                                 sterol_heads=sterol_heads,
-                                                 sterol_tails=sterol_tails,
-                                                 tails=tails).leaflet_selection_no_sterol
+        leaflets_auto_w_kwargs = base.LeafletAnalysisBase(leaflet_select="auto",
+                                                          leaflet_kwargs={"select": "name PO4", "pbc": True},
+                                                          **default_inputs).leaflet_selection_no_sterol
 
         assert leaflets_query_string == leaflets_atom_group
         assert leaflets_query_string == leaflets_auto
@@ -203,107 +123,56 @@ class TestBase:
         """
         Testing tmd_protein_list parameter's exceptions
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        default_inputs = utils.default_inputs()
+        default_inputs["leaflet_kwargs"] = {"select": "name PO4", "pbc": True}
+        default_inputs["universe_or_atomgroup"] = universe
+        default_inputs["leaflet_select"] = "auto"
         # Test tmd_protein_list format
         tmd_protein = "Wrong Format"
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select="auto",
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tmd_protein_list=tmd_protein,
-                                     tails=tails)
+            base.LeafletAnalysisBase(tmd_protein_list=tmd_protein,
+                                     **default_inputs)
         # Test wrong element format (should be only dicts)
         tmd_protein = ["Wrong Format"]
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select="auto",
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tmd_protein_list=tmd_protein,
-                                     tails=tails)
+            base.LeafletAnalysisBase(tmd_protein_list=tmd_protein,
+                                     **default_inputs)
         # Test wrong key names ("0" for upper, "1" for lower)
         tmd_protein = [{"2": [], "3": []}]
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select="auto",
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tmd_protein_list=tmd_protein,
-                                     tails=tails)
+            base.LeafletAnalysisBase(tmd_protein_list=tmd_protein,
+                                     **default_inputs)
         # Test wrong values (AtomGroup or string query only)
         tmd_protein = [{"0": 0, "1": 1}]
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select="auto",
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tmd_protein_list=tmd_protein,
-                                     tails=tails)
+            base.LeafletAnalysisBase(tmd_protein_list=tmd_protein,
+                                     **default_inputs)
         # Test wrong MDA query
         tmd_protein = [{"0": "Wrong Query", "1": "Wrong Query"}]
         with pytest.raises(ValueError):
-            base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                     leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                     membrane_select=membrane_select,
-                                     leaflet_select="auto",
-                                     heads=heads,
-                                     sterol_heads=sterol_heads,
-                                     sterol_tails=sterol_tails,
-                                     tmd_protein_list=tmd_protein,
-                                     tails=tails)
+            base.LeafletAnalysisBase(tmd_protein_list=tmd_protein,
+                                     **default_inputs)
 
     def test_tmd_protein_list_parameter(self, universe):
         """
         Testing tmd_protein_list parameter
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        default_inputs = utils.default_inputs()
+        default_inputs["universe_or_atomgroup"] = universe
+        default_inputs["leaflet_select"] = "auto"
         # Test tmd_protein_list with string query
         tmd_protein_list = [{"0": "resid 1:3", "1": "resid 1:3"}]
-        base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                 leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                 membrane_select=membrane_select,
-                                 leaflet_select="auto",
-                                 heads=heads,
-                                 sterol_heads=sterol_heads,
-                                 sterol_tails=sterol_tails,
-                                 tmd_protein_list=tmd_protein_list,
-                                 tails=tails)
+        base.LeafletAnalysisBase(tmd_protein_list=tmd_protein_list,
+                                 **default_inputs)
         # Test tmd_protein_list with AtomGroup
         demo_protein = universe.select_atoms("resid 1:3")
         tmd_protein_list = [{"0": demo_protein, "1": demo_protein}]
-        base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                 leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                 membrane_select=membrane_select,
-                                 leaflet_select="auto",
-                                 heads=heads,
-                                 sterol_heads=sterol_heads,
-                                 sterol_tails=sterol_tails,
-                                 tmd_protein_list=tmd_protein_list,
-                                 tails=tails)
+        base.LeafletAnalysisBase(tmd_protein_list=tmd_protein_list,
+                                 **default_inputs)
         # Test multiple protein in tmd_protein_list
         tmd_protein_list = [{"0": "resid 1:3", "1": "resid 1:3"}, {"0": "resid 1:3", "1": "resid 1:3"}]
-        base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                 leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                 membrane_select=membrane_select,
-                                 leaflet_select="auto",
-                                 heads=heads,
-                                 sterol_heads=sterol_heads,
-                                 sterol_tails=sterol_tails,
-                                 tmd_protein_list=tmd_protein_list,
-                                 tails=tails)
+        base.LeafletAnalysisBase(tmd_protein_list=tmd_protein_list,
+                                 **default_inputs)
 
     def test_check_parameters(self, analysis):
         """
@@ -329,34 +198,16 @@ class TestBase:
         """
         Fresh universe of the test system with on-the-fly coordinate transformations
         """
-        test_dir = os.path.dirname(__file__)
-        uni = mda.Universe(os.path.join(test_dir, "data/mem.tpr"),
-                           os.path.join(test_dir, "data/md_center_mol_last2mus.xtc"))
-        if transformations:
-            uni.trajectory.add_transformations(*transformations)
-        return uni
+        return utils.make_universe(*transformations)
 
     def _auto_analysis(self, uni, **kwargs):
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
+        default_inputs = utils.default_inputs()
         return base.LeafletAnalysisBase(universe_or_atomgroup=uni,
                                         leaflet_kwargs=kwargs.pop("leaflet_kwargs", {"select": "name PO4", "pbc": True}
                                                                   ),
-                                        membrane_select=membrane_select,
                                         leaflet_select=kwargs.pop("leaflet_select", "auto"),
-                                        heads=heads, sterol_heads=sterol_heads, sterol_tails=sterol_tails, tails=tails,
+                                        **default_inputs,
                                         **kwargs)
-
-    @staticmethod
-    def _mirror_z(ts):
-        ts.positions[:, 2] = ts.dimensions[2] - ts.positions[:, 2]
-        return ts
-
-    @staticmethod
-    def _shift_z(dz):
-        def transform(ts):
-            ts.positions[:, 2] = (ts.positions[:, 2] + dz) % ts.dimensions[2]
-            return ts
-        return transform
 
     def test_get_leaflets_upper_is_zero(self, analysis):
         """
@@ -374,7 +225,7 @@ class TestBase:
         not the order of the lipids in the topology (LeafletFinder alone would keep resid 1 in leaflet "0").
         """
         reference = self._auto_analysis(self._universe_with()).leaflet_selection_no_sterol
-        mirrored = self._auto_analysis(self._universe_with(self._mirror_z)).leaflet_selection_no_sterol
+        mirrored = self._auto_analysis(self._universe_with(utils._mirror_z)).leaflet_selection_no_sterol
         assert set(mirrored["0"].resids) == set(reference["1"].resids)
         assert set(mirrored["1"].resids) == set(reference["0"].resids)
 
@@ -385,7 +236,7 @@ class TestBase:
         periodic boundary in z
         """
         reference = self._auto_analysis(self._universe_with()).leaflet_selection_no_sterol
-        shifted = self._auto_analysis(self._universe_with(self._shift_z(dz))).leaflet_selection_no_sterol
+        shifted = self._auto_analysis(self._universe_with(utils._shift_z(dz))).leaflet_selection_no_sterol
         assert set(shifted["0"].resids) == set(reference["0"].resids)
         assert set(shifted["1"].resids) == set(reference["1"].resids)
 
@@ -438,14 +289,12 @@ class TestBase:
         """
         LeafletAnalysisBase on a fresh universe (the class-scoped universe must not be modified)
         """
-        test_dir = os.path.dirname(__file__)
-        uni = mda.Universe(os.path.join(test_dir, "data/mem.tpr"),
-                           os.path.join(test_dir, "data/md_center_mol_last2mus.xtc"))
+        uni = utils.make_universe()
         if "dimensions" in kwargs:
             uni.dimensions = kwargs.pop("dimensions")
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
-        inputs = {"universe_or_atomgroup": uni, "membrane_select":membrane_select, "leaflet_select":"auto",
-                  "heads":heads, "sterol_heads":sterol_heads, "sterol_tails":sterol_tails, "tails":tails}
+        inputs = utils.default_inputs()
+        inputs["universe_or_atomgroup"] = uni
+        inputs["leaflet_select"] = "auto"
         inputs.update(kwargs)
         return base.LeafletAnalysisBase(**inputs)
 
