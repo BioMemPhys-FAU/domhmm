@@ -33,11 +33,11 @@ def default_inputs():
             "sterol_heads": {"CHOL": "ROH"},
             "sterol_tails": {"CHOL": ["ROH", "C1"]}}
 
-def _mirror_z(ts):
+def mirror_z(ts):
     ts.positions[:, 2] = ts.dimensions[2] - ts.positions[:, 2]
     return ts
 
-def _shift_z(dz):
+def shift_z(dz):
     def transform(ts):
         ts.positions[:, 2] = (ts.positions[:, 2] + dz) % ts.dimensions[2]
         return ts

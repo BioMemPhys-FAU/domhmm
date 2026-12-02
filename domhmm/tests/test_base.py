@@ -225,7 +225,7 @@ class TestBase:
         not the order of the lipids in the topology (LeafletFinder alone would keep resid 1 in leaflet "0").
         """
         reference = self._auto_analysis(self._universe_with()).leaflet_selection_no_sterol
-        mirrored = self._auto_analysis(self._universe_with(utils._mirror_z)).leaflet_selection_no_sterol
+        mirrored = self._auto_analysis(self._universe_with(utils.mirror_z)).leaflet_selection_no_sterol
         assert set(mirrored["0"].resids) == set(reference["1"].resids)
         assert set(mirrored["1"].resids) == set(reference["0"].resids)
 
@@ -236,7 +236,7 @@ class TestBase:
         periodic boundary in z
         """
         reference = self._auto_analysis(self._universe_with()).leaflet_selection_no_sterol
-        shifted = self._auto_analysis(self._universe_with(utils._shift_z(dz))).leaflet_selection_no_sterol
+        shifted = self._auto_analysis(self._universe_with(utils.shift_z(dz))).leaflet_selection_no_sterol
         assert set(shifted["0"].resids) == set(reference["0"].resids)
         assert set(shifted["1"].resids) == set(reference["1"].resids)
 

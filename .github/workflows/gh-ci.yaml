@@ -131,13 +131,35 @@ jobs:
       run: |
         which pip
         which python
-        pip install "pylint>=4,<5" mdanalysis
+        pip install "pylint>=4,<5" ".[test]"
 
     - name: Run Pylint
+      id: pylint
       env:
         PYLINTRC: .pylintrc
       run: |
-        pylint domhmm
+        set +e
+        pylint domhmm | tee pylint.txt
+        status=${PIPESTATUS[0]}
+        score=$(sed -n 's/^Your code has been rated at \([-0-9.]*\)\/10.*/\1/p' pylint.txt)
+        echo "score=$score" >> "$GITHUB_OUTPUT"
+        exit $status
+
+    # Publishes the score to a gist that the README badge reads via shields.io.
+    # Requires the repository secret GIST_SECRET (token with "gist" scope) and
+    # the repository variable PYLINT_BADGE_GIST_ID (ID of a public gist).
+    - name: Update Pylint badge
+      if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.pylint.outputs.score != '' }}
+      uses: schneegans/dynamic-badges-action@v1.7.0
+      with:
+        auth: ${{ secrets.GIST_SECRET }}
+        gistID: ${{ vars.PYLINT_BADGE_GIST_ID }}
+        filename: domhmm-pylint.json
+        label: pylint
+        message: ${{ steps.pylint.outputs.score }}/10
+        valColorRange: ${{ steps.pylint.outputs.score }}
+        minColorRange: 5
+        maxColorRange: 10
 
 
   pypi_check:
