@@ -13,6 +13,9 @@ from ..analysis import base
 
 
 class TestBase:
+    """
+    Tests for LeafletAnalysisBase on a coarse-grained DPPC/DIPC/CHOL membrane.
+    """
     @pytest.fixture(scope="class")
     def universe(self):
         """
@@ -336,7 +339,8 @@ class TestBase:
     def _auto_analysis(self, uni, **kwargs):
         membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
         return base.LeafletAnalysisBase(universe_or_atomgroup=uni,
-                                        leaflet_kwargs=kwargs.pop("leaflet_kwargs", {"select": "name PO4", "pbc": True}),
+                                        leaflet_kwargs=kwargs.pop("leaflet_kwargs", {"select": "name PO4", "pbc": True}
+                                                                  ),
                                         membrane_select=membrane_select,
                                         leaflet_select=kwargs.pop("leaflet_select", "auto"),
                                         heads=heads, sterol_heads=sterol_heads, sterol_tails=sterol_tails, tails=tails,
@@ -440,8 +444,8 @@ class TestBase:
         if "dimensions" in kwargs:
             uni.dimensions = kwargs.pop("dimensions")
         membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
-        inputs = dict(universe_or_atomgroup=uni, membrane_select=membrane_select, leaflet_select="auto",
-                      heads=heads, sterol_heads=sterol_heads, sterol_tails=sterol_tails, tails=tails)
+        inputs = {"universe_or_atomgroup": uni, "membrane_select":membrane_select, "leaflet_select":"auto",
+                  "heads":heads, "sterol_heads":sterol_heads, "sterol_tails":sterol_tails, "tails":tails}
         inputs.update(kwargs)
         return base.LeafletAnalysisBase(**inputs)
 
@@ -476,7 +480,6 @@ class TestBase:
         """
         'heads' and 'sterol_heads' must select exactly one atom per residue
         """
-        membrane_select, heads, tails, sterol_heads, sterol_tails = self.base_test_inputs()
         with pytest.raises(ValueError, match="'heads' must select exactly one atom per residue"):
             self._new_analysis(heads={"DPPC": "PO4 NC3", "DIPC": "PO4"})
         with pytest.raises(ValueError, match="'sterol_heads' must select exactly one atom per residue"):
