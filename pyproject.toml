@@ -1,6 +1,6 @@
 [build-system]
 requires = [
-  "setuptools >= 61.0",
+  "setuptools >= 77.0",
   "wheel",
 ]
 build-backend = "setuptools.build_meta"
@@ -8,7 +8,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "domhmm"
 description = "HMM model to determine Lo or Ld domains from coarse grained or atomistic MD simulations."
-license = {file = "LICENSE" }
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "AUTHORS.md"]
 authors = [
     {name = "Marius FW Trollmann", email = "marius.trollmann@fau.de"},
     {name = "Yusuf Eren Tunç", email = "eren.tunc@fau.de"},
