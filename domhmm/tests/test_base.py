@@ -310,6 +310,27 @@ class TestBase:
         with pytest.raises(ValueError, match="sterol_leaflet_rate"):
             self._new_analysis(sterol_leaflet_rate=None)
 
+    @pytest.mark.parametrize("seed", [-1, 2 ** 32, 1.5, "42", True, [1, 2]])
+    def test_seed_invalid(self, seed):
+        """
+        The seed must be None or an integer between 0 and 2**32 - 1
+        """
+        with pytest.raises(ValueError, match="'seed' must be None or an integer"):
+            self._new_analysis(seed=seed)
+
+    def test_seed_valid(self):
+        """
+        Integer seeds are kept, a missing seed is replaced by a drawn one that is stored on the object
+        """
+        assert self._new_analysis(seed=0).seed == 0
+        assert self._new_analysis(seed=np.int64(2 ** 32 - 1)).seed == 2 ** 32 - 1
+        assert self._new_analysis().seed == utils.TEST_SEED
+        drawn = [self._new_analysis(seed=None).seed for _ in range(2)]
+        for seed in drawn:
+            assert isinstance(seed, int) and 0 <= seed < 2 ** 32
+        # Without a user seed, every analysis gets a new seed (equal seeds have a chance of 2**-32)
+        assert drawn[0] != drawn[1]
+
     def test_leaflet_rates_valid(self):
         analysis = self._new_analysis(lipid_leaflet_rate=np.int64(10), sterol_leaflet_rate=5)
         assert analysis.lipid_leaflet_rate == 10 and analysis.sterol_leaflet_rate == 5
