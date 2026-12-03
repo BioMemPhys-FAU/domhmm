@@ -268,6 +268,44 @@ class TestDomhmm:
         for s_whole, s_broken in zip(whole, broken):
             assert np.allclose(s_whole, s_broken, atol=1e-5)
 
+    def test_getis_ord(self, analysis):
+        """
+        Re-calculate the example from Trollmann & Böckmann (2024). Note, this test uses a higher precision
+        than the illustrative example in the book chapter.
+        """
+
+        #Generate a toy weight matrix 
+        # wij = 1 if lipid i & j are directly neighbored, else 0
+        # wii = 1
+
+        #Use 64 lipids as in the book chapter
+        n = 8
+        sites = np.arange(n * n).reshape(n, n)
+        W = np.zeros((n * n, n * n), dtype=int)
+
+        #Add neighbors
+        for axis in (0, 1):
+            for shift in (-1, 1):
+                neighbors = np.roll(sites, shift, axis=axis)
+                W[sites, neighbors] = 1
+        #Add self-interaction
+        W += np.eye(64).astype(np.int64)
+
+        #Create order states for 64 lipids. One of them is set to ordered.
+        O = np.zeros(64)
+        O[32] += 1
+
+        #Calculate the Getis-Ord statistic for classic scheme
+        go_stat = analysis.calc_getis_ord(weight_matrix = W, order_states = O, use_average = True)
+        assert np.allclose(go_stat.min(), -0.2888279940890279)
+        assert np.allclose(go_stat.max(), 3.4081703302505293)
+
+        #Calculate the Getis-Ord statistic for modified scheme
+        go_stat = analysis.calc_getis_ord(weight_matrix = W, order_states = O, use_average = False)
+        assert np.allclose(go_stat.min(), -9.242495810848892)
+        assert np.allclose(go_stat.max(), -5.545497486509336)        
+        
+
     def test_pbc_center(self, universe):
         """
         Center of a group that straddles the box edge must match the center of the unwrapped group
