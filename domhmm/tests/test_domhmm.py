@@ -3,7 +3,9 @@ Unit and regression test for the domhmm package.
 """
 import os
 import pickle
+import subprocess
 import sys
+import textwrap
 
 import numpy as np
 import pytest
@@ -31,7 +33,7 @@ class TestDomhmm:
         """
         General inputs for all DomHMM PropertyCalculation class
         """
-        return {**utils.default_inputs(), "leaflet_select": "auto"}
+        return {**utils.default_inputs()}
     @pytest.fixture(scope="function")
     def analysis(self, universe):
         """
@@ -39,7 +41,6 @@ class TestDomhmm:
         """
         default_inputs = self.domhmm_test_inputs()
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
-                                          leaflet_kwargs={"select": "name PO4", "pbc": True},
                                           **default_inputs,
                                           result_plots=True)
     @pytest.fixture(scope="function")
@@ -66,7 +67,6 @@ class TestDomhmm:
         # Compact mock TMDs (three head group beads of one upper and one lower lipid), as recommended in the docs
         mock_tmd_protein_list = [{"0": "resid 1 and name NC3 PO4 GL1", "1": "resid 361 and name NC3 PO4 GL1"}]
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
-                                          leaflet_kwargs={"select": "name PO4", "pbc": True},
                                           tmd_protein_list=mock_tmd_protein_list,
                                           lipid_leaflet_rate=2,
                                           result_plots=True,
@@ -81,7 +81,6 @@ class TestDomhmm:
         """
         default_inputs = self.domhmm_test_inputs()
         return domhmm.PropertyCalculation(universe_or_atomgroup=universe,
-                                          leaflet_kwargs={"select": "name PO4", "pbc": True},
                                           verbose=True,
                                           result_plots=False,
                                           asymmetric_membrane=True,
@@ -237,6 +236,45 @@ class TestDomhmm:
         assert np.allclose(order_parameters_results["SCC_0"], result[0], atol=ERROR_TOLERANCE, rtol=0)
         assert np.allclose(order_parameters_results["SCC_1"], result[1], atol=ERROR_TOLERANCE, rtol=0)
         assert np.allclose(order_parameters_results["CHOL"], result[2], atol=ERROR_TOLERANCE, rtol=0)
+
+    def test_parallel_clustering_equals_serial(self, universe):
+        """
+        The parallel clustering (joblib) must give the same domains, in the same order, as the serial clustering
+        """
+        analysis = domhmm.PropertyCalculation(universe_or_atomgroup=universe,
+                                              do_clustering=False,
+                                              **self.domhmm_test_inputs())
+        analysis.run(start=0, stop=10)
+        analysis.result_clustering_serial()
+        serial = analysis.results["Clustering"]
+        analysis.result_clustering_parallel()
+        assert analysis.results["Clustering"] == serial
+        assert list(analysis.results["Clustering"]["0"].keys()) == list(serial["0"].keys())
+
+    def test_parallel_clustering_without_main_guard(self, tmp_path):
+        """
+        A script without an ``if __name__ == "__main__":`` guard must run with parallel clustering (the default).
+        With multiprocessing.Pool, it failed with a RuntimeError for the spawn and forkserver start methods
+        (macOS, Windows, Linux with Python >= 3.14). The workers must not re-execute the script.
+        """
+        marker = tmp_path / "executions.txt"
+        script = tmp_path / "unguarded_script.py"
+        script.write_text(textwrap.dedent(f"""
+            import domhmm
+            from domhmm.tests import utils
+            with open({str(marker)!r}, "a") as f:
+                f.write("executed\\n")
+            analysis = domhmm.PropertyCalculation(universe_or_atomgroup=utils.make_universe(),
+                                                  verbose=False, **utils.default_inputs())
+            assert analysis.parallel_clustering
+            analysis.run(start=0, stop=5)
+            assert len(analysis.results["Clustering"]["0"]) == 5
+        """))
+        result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=600,
+                                check=False)
+        assert result.returncode == 0, result.stderr[-3000:]
+        # The script body ran exactly once, i.e. no worker process re-imported it
+        assert marker.read_text().splitlines() == ["executed"]
 
     @pytest.mark.parametrize("rates", [{"sterol_leaflet_rate": 5},
                                        {"sterol_leaflet_rate": 3, "lipid_leaflet_rate": 7}])

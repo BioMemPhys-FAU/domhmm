@@ -8,10 +8,10 @@ This module contains the :class:`PropertyCalculation` class.
 
 import logging as log
 import sys
-import multiprocessing as mp
 import matplotlib.pyplot as plt
 import numpy as np
 from hmmlearn.hmm import GaussianHMM
+from joblib import Parallel, cpu_count, delayed
 from MDAnalysis.lib.distances import minimize_vectors
 from scipy.sparse import csr_array
 from scipy.spatial import Voronoi, ConvexHull
@@ -1564,6 +1564,10 @@ class PropertyCalculation(LeafletAnalysisBase):
     def result_clustering_parallel(self):
         """
         Runs hierarchical clustering for each frame and saves result (parallelized).
+
+        The (frame, leaflet) pairs are distributed over all available CPU cores with joblib's loky backend. In contrast
+        to multiprocessing.Pool, its worker processes do not re-import the user's main script, so scripts do not need
+        an ``if __name__ == "__main__":`` guard on any platform or Python version.
         """
         self.results["Clustering"] = {'0': {}, '1': {}}
 
@@ -1583,9 +1587,12 @@ class PropertyCalculation(LeafletAnalysisBase):
                 }
                 tasks.append((i, j, frame_data))
 
-        log.info("%d CPU cores will be used for hierarchical clustering", mp.cpu_count())
-        with mp.Pool(processes=mp.cpu_count()) as pool:
-            results = list(tqdm(pool.imap(self._process_frame_leaflet, tasks), total=len(tasks)))
+        # joblib's cpu_count respects CPU limits of containers and job schedulers (cgroups, affinity)
+        n_jobs = cpu_count()
+        log.info("%d CPU cores will be used for hierarchical clustering", n_jobs)
+        # The generator returns the results in the order of the tasks, while tqdm shows the progress
+        parallel = Parallel(n_jobs=n_jobs, backend="loky", return_as="generator")
+        results = list(tqdm(parallel(delayed(self._process_frame_leaflet)(task) for task in tasks), total=len(tasks)))
 
         for j, frame_number, cluster_result in results:
             self.results["Clustering"][str(j)][frame_number] = cluster_result
