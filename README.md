@@ -183,7 +183,7 @@ Violating the following assumptions does not always produce an error message, bu
 - **One head group atom per lipid.** `heads` and `sterol_heads` must select exactly one atom per residue (e.g., `PO4` in Martini, `P` in CHARMM36).
 - **Manual leaflet selections** (`leaflet_select` as a list) must contain only these head group atoms (no sterols, no other lipid atoms), with the upper leaflet first.
 - **Automatic leaflet assignment** relies on MDAnalysis' `LeafletFinder` and requires two separated, connected leaflets. It can fail for membranes with pores, lipids undergoing flip-flop, or an unsuitable `cutoff` in `leaflet_kwargs`. Leaflet `0` is always the upper leaflet.
-- **Leaflet update intervals.** `lipid_leaflet_rate` (default `None`, i.e. assigned once) and `sterol_leaflet_rate` (default `1`, i.e. every analysed frame) must be positive integers.
+- **Leaflet update intervals.** `lipid_leaflet_rate` (default `None`, i.e. assigned once) and `sterol_leaflet_rate` (default `1`, i.e. every analysed frame) must be positive integers. If phospholipids may flip-flop, use `lipid_leaflet_rate=1`; it adds only a few milliseconds per frame.
 - **Transmembrane proteins** are represented by the center of a compact group of atoms per leaflet (`tmd_protein_list`); they occupy area in the tessellation but are not classified.
 
 ### Example Script
@@ -192,27 +192,28 @@ You can use the DomHMM library like in this example script
 import MDAnalysis as mda
 import domhmm
 
-path2xtc = "CHANGE_IT_TO_YOUR_XTC_FILE.xtc"
-path2tpr = "CHANGE_IT_TO_YOUR_TPR_FILE.tpr"
-uni = mda.Universe(path2tpr, path2xtc)
-membrane_select = "resname DPPC DIPC CHOL"
-heads = {"DPPC": "PO4", "DIPC": "PO4"}
-tails = {"DPPC": [["C1B", "C2B", "C3B", "C4B"], ["C1A", "C2A", "C3A", "C4A"]],
-                 "DIPC": [["C1B", "D2B", "D3B", "C4B"], ["C1A", "D2A", "D3A", "C4A"]]}
-sterol_heads = {"CHOL": "ROH"}
-sterol_tails = {"CHOL": ["ROH", "C1"]}
-model = domhmm.PropertyCalculation(universe_or_atomgroup=uni,
+if __name__ == "__main__":
+    path2xtc = "CHANGE_IT_TO_YOUR_XTC_FILE.xtc"
+    path2tpr = "CHANGE_IT_TO_YOUR_TPR_FILE.tpr"
+    uni = mda.Universe(path2tpr, path2xtc)
+    membrane_select = "resname DPPC DIPC CHOL"
+    heads = {"DPPC": "PO4", "DIPC": "PO4"}
+    tails = {"DPPC": [["C1B", "C2B", "C3B", "C4B"], ["C1A", "C2A", "C3A", "C4A"]],
+             "DIPC": [["C1B", "D2B", "D3B", "C4B"], ["C1A", "D2A", "D3A", "C4A"]]}
+    sterol_heads = {"CHOL": "ROH"}
+    sterol_tails = {"CHOL": ["ROH", "C1"]}
+    model = domhmm.PropertyCalculation(universe_or_atomgroup=uni,
                                        membrane_select=membrane_select,
-                                       leaflet_select="auto",
                                        heads=heads,
                                        sterol_heads=sterol_heads,
                                        sterol_tails=sterol_tails,
                                        tails=tails,
                                        result_plots=True,
                                        seed=42)
-model.run()
+    model.run()
 ```
-- In this example, there are two lipids and one sterol with automatic leaflet detection option
+- In this example, there are two lipids and one sterol. Besides the membrane composition, no further input is needed: the leaflets are assigned automatically with MDAnalysis' `LeafletFinder` (`leaflet_select="auto"` is the default), using the head groups from `heads`. Use `leaflet_select` to provide the leaflets manually and `leaflet_kwargs` to change the LeafletFinder settings (e.g., its `cutoff`)
+- The hierarchical clustering runs in parallel on all available CPU cores by default (`parallel_clustering=True`). Set `parallel_clustering=False` to run it in a single process
 - Be aware the order of the tails should be the same such as `{"Lipid_1":[[Acyl_Chain_1],[Acyl_Chain_2]], "Lipid_2":[[Acyl_Chain_1],[Acyl_Chain_2]]}`
 - Be aware that for sterol tails configuration first element of the array represents the head part and the second element represents the tail part
 - You can change the run configuration to decide start frame, end frame, and step size such as `model.run(start=0, stop=100, step=5)`
