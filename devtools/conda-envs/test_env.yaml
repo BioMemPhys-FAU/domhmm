@@ -12,6 +12,7 @@ dependencies:
 
   # Functionality
   - hmmlearn
+  - joblib
   - networkx
   - matplotlib-base
   - numpy

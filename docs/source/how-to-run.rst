@@ -42,7 +42,6 @@ DomHMM's main class is ``PropertyCalculation``. In a basic example, it is initia
 
     model = domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                        membrane_select=membrane_select,
-                                       leaflet_select="auto",
                                        heads=heads,
                                        sterol_heads=sterol_heads,
                                        sterol_tails=sterol_tails,
@@ -55,6 +54,8 @@ Then it can be run as
     model.run(start=start_frame, stop=stop_frame, step=step)
 
 ``start``, ``stop`` and ``step`` are the standard arguments of MDAnalysis' ``AnalysisBase.run()``. ``stop`` is exclusive, i.e. ``model.run(start=0, stop=100)`` analyses frames 0 to 99.
+
+Apart from the membrane composition (``membrane_select``, ``heads``, ``tails``, ``sterol_heads`` and ``sterol_tails``), no further input is required. The leaflets are assigned automatically, the selection for LeafletFinder is created from ``heads``, and the hierarchical clustering runs in parallel on all CPU cores. All of these defaults can be changed with the optional parameters below.
 
 
 Main Parameters
@@ -77,7 +78,7 @@ Let's dive into each parameter's details.
     # An example where simulation contains DPPC and DIPC lipids, and CHOL sterol
     membrane_select = "resname DPPC DIPC CHOL"
 
-* ``leaflet_select`` argument is a selection option for lipids which can be a list of atom groups, a list of string queries, or automatic via LeafletFinder. In automatic option, lipid head groups from ``heads`` parameter will be used for leaflet identification or user can setup with ``leaflet_kwargs`` optional parameter.
+* ``leaflet_select`` argument is a selection option for lipids which can be a list of atom groups, a list of string queries, or automatic via LeafletFinder. The default is ``"auto"``, so it only needs to be given for a manual leaflet assignment. In the automatic option, the lipid head groups from the ``heads`` parameter are used for leaflet identification, which can be changed with the optional ``leaflet_kwargs`` parameter.
 
 Throughout DomHMM, leaflet ``"0"`` (or ``0``) is the **upper (exoplasmic)** leaflet and leaflet ``"1"`` (or ``1``) is the **lower (cytoplasmic)** leaflet, i.e. leaflet ``0`` has the larger position along the z-axis. With ``leaflet_select="auto"``, the two groups found by LeafletFinder are sorted by their mean z-position (taking periodic boundary conditions into account), so the labels do not depend on the order of the lipids in the topology. This requires a planar bilayer with its normal along the z-axis. When providing the leaflets manually, give the upper leaflet first; DomHMM logs a warning if the first entry lies below the second one.
 
@@ -91,7 +92,7 @@ Manual leaflet selections must contain **only the head group atoms** defined in 
     leaflet_select = [upper_leaflet, lower_leaflet]
     # List of query strings (upper leaflet first, head group atoms only)
     leaflet_select = ["name PO4 and resid 1:252", "name PO4 and resid 361:612"]
-    # Leave leaflet detection to DomHMM via LeafletFinder
+    # Leave leaflet detection to DomHMM via LeafletFinder (default)
     leaflet_select = "auto"
 
 .. note::
@@ -157,7 +158,7 @@ Whether to perform the hierarchical clustering or not (Default is True).
 
 * ``parallel_clustering``
 
-Parallelize the hierarchical clustering. (Default is False).
+Parallelize the hierarchical clustering over all available CPU cores (Default is True). DomHMM uses `joblib <https://joblib.readthedocs.io>`_ for this, which also respects CPU limits set by containers or job schedulers. It works in scripts and Jupyter notebooks on all platforms, without an ``if __name__ == "__main__":`` guard. Set it to ``False`` to run the clustering in a single process.
 
 * ``result_plot``
 
@@ -165,18 +166,28 @@ Plotting option for debugging. While enabled, DomHMM will save these plots at ru
 
 * ``verbose``
 
-Verbose option for debugging. It shows which steps are done in the analysis.
+Verbose option. It shows which steps are done in the analysis (Default is True). Set it to ``False`` for a silent run.
 
 * ``leaflet_kwargs`` parameter stands for MDAnalysis ``LeafletFinder`` function's arguments and used with ``leaflet_select="auto"`` option. It is used to determine each leaflet's lipids. ``leaflet_kwargs`` requires head groups of lipids but not sterols.
 
+By default, it does not need to be given: DomHMM selects the head group atoms defined in ``heads`` and uses periodic boundary conditions together with LeafletFinder's default cutoff (15 Å). For ``heads = {"DPPC": "PO4", "DIPC": "PO4"}``, this is equivalent to
+
 .. code-block::
 
-    # An example where all lipids head group is PO4
-    leaflet_kwargs={"select": "name PO4", "pbc": True}
+    leaflet_kwargs={"select": "(name PO4 and resname DPPC) or (name PO4 and resname DIPC)", "pbc": True}
+
+It is only required if LeafletFinder does not find exactly two leaflets with the default settings, e.g., to adjust the cutoff for a system with a different head group spacing.
+
+.. code-block::
+
+    # An example with a custom cutoff (in Å)
+    leaflet_kwargs={"select": "name PO4", "pbc": True, "cutoff": 12.0}
 
 * ``lipid_leaflet_rate``
 
 Interval (in analysed frames) at which the leaflet assignment of all lipids and sterols is updated via LeafletFinder. It must be ``None`` or a positive integer. In the default option, it is ``None`` which means the lipid leaflet assignment is only done once, when ``PropertyCalculation`` is created. With ``lipid_leaflet_rate=10``, the assignment is updated every 10th analysed frame and kept in between. Analysed frames are counted after ``start`` and ``step`` of ``model.run()`` are applied.
+
+If phospholipids may undergo flip-flop in your simulation, use ``lipid_leaflet_rate=1`` to follow them in every analysed frame. This has little cost: one LeafletFinder call took 5 ms for a Martini membrane with 720 lipids and 7 ms for an atomistic membrane with 1168 lipids (128k atoms). This adds 5 to 9 ms per frame. For the Martini membrane, this was about 1 % of the run time of the full analysis, which is dominated by the model training and the clustering.
 
 * ``sterol_leaflet_rate``
 

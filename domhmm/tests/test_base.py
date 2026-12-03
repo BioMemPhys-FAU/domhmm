@@ -30,8 +30,6 @@ class TestBase:
         default_inputs = utils.default_inputs()
 
         return base.LeafletAnalysisBase(universe_or_atomgroup=universe,
-                                        leaflet_kwargs={"select": "name PO4", "pbc": True},
-                                        leaflet_select="auto",
                                         **default_inputs)
 
     def test_gmm_hmm_input(self, universe):
@@ -87,6 +85,9 @@ class TestBase:
         leaflet_select = ["resname CHOL", "resname CHOL"]
         with pytest.raises(ValueError):
             base.LeafletAnalysisBase(leaflet_select=leaflet_select, **default_inputs)
+        # Test None (must give a clear ValueError, not an AttributeError)
+        with pytest.raises(ValueError, match="No leaflet assigned"):
+            base.LeafletAnalysisBase(leaflet_select=None, **default_inputs)
 
     def test_leaflet_select_parameter(self, universe):
         """

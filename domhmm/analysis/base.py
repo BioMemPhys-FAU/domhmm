@@ -43,10 +43,12 @@ class LeafletAnalysisBase(AnalysisBase):
     hmm_kwargs: Optional[Dict]
         Optional parameter for Hidden Markov model function.
     leaflet_kwargs: Optional[dict]
-        dictionary containing additional arguments for the MDAnalysis LeafletFinder
+        dictionary containing additional arguments for the MDAnalysis LeafletFinder. If None (default), the head group
+        atoms defined in ``heads`` are selected and periodic boundary conditions are used
+        (``{"select": "(name PO4 and resname DPPC) or ...", "pbc": True}``) with LeafletFinder's default cutoff.
     leaflet_select: Union["auto", List[AtomGroup], List[str]]
-        Leaflet selection options for lipids which can be automatic by finding Leafletfinder, atomgroup, string query or
-         list
+        Leaflet selection for lipids: "auto" (default) for the automatic assignment via LeafletFinder, or a list of two
+        AtomGroups or two selection strings (upper leaflet first) containing only the head group atoms
     heads: Dict[str, Any]
         dictionary containing residue name and atom selection for lipid head groups
     tails: Dict[str, Any]
@@ -63,15 +65,17 @@ class LeafletAnalysisBase(AnalysisBase):
     p_value: float
         p_value for z_score calculation
     lipid_leaflet_rate: Union[None, int]
-        Frame rate for checking lipids leaflet assignments via LeafletFinder
+        Frame rate for checking lipids leaflet assignments via LeafletFinder. None (default) assigns the lipids once,
+        1 updates the assignment in every analysed frame to follow lipid flip-flops
     sterol_leaflet_rate: int
-        Frame rate for checking sterols leaflet assignments via LeafletFinder
+        Frame rate for checking sterols leaflet assignments, based on the distance of each sterol head group to the
+        head groups of both leaflets (default 1, i.e. every analysed frame)
     asymmetric_membrane: bool
         Asymmetric membrane option to train models by separated data w.r.t. leaflets
     use_average_getis_ord: bool
         If True, use the classical Getis Ord statistic, else use the scheme proposed by Trollmann & Böckmann (2024)
     verbose: bool
-        Debug option to print step progress, warnings and errors
+        Print step progress, warnings and errors (default True)
     result_plots: bool
         Creating plots of intermediate results and saving in pdf format
     trained_hmms: dict
@@ -79,7 +83,7 @@ class LeafletAnalysisBase(AnalysisBase):
     do_clustering: bool
         Perform the hierarchical clustering for each frame
     parallel_clustering: bool
-        Perform the hierarchical clustering in parallel
+        Perform the hierarchical clustering in parallel on all available CPU cores via joblib (default True)
     n_init_hmm: int
         Number of repeats for HMM model trainings
     seed: Union[None, int]
@@ -123,7 +127,7 @@ class LeafletAnalysisBase(AnalysisBase):
             gmm_kwargs: Union[None, dict] = None,
             hmm_kwargs: Union[None, dict] = None,
             leaflet_kwargs: Dict[str, Any] = None,
-            leaflet_select: Union[None, "AtomGroup", str, list] = None,
+            leaflet_select: Union[None, "AtomGroup", str, list] = "auto",
             heads: Dict[str, Any] = None,
             tails: Dict[str, Any] = None,
             sterol_heads: Dict[str, Any] = None,
@@ -134,13 +138,13 @@ class LeafletAnalysisBase(AnalysisBase):
             lipid_leaflet_rate: Union[None, int] = None,
             sterol_leaflet_rate: int = 1,
             asymmetric_membrane: bool = False,
-            verbose: bool = False,
+            verbose: bool = True,
             use_average_getis_ord = False,
             result_plots: bool = False,
             trained_hmms: Dict[str, Any] = None,
             n_init_hmm: int = 2,
             do_clustering: bool = True,
-            parallel_clustering: bool = False,
+            parallel_clustering: bool = True,
             seed: Union[None, int] = None,
             **kwargs
     ):
@@ -211,12 +215,6 @@ class LeafletAnalysisBase(AnalysisBase):
 
         # -----------------------------------------------------------------LEAFLETS----------------------------------- #
 
-        if leaflet_select is None:
-            # No information about leaflet assignment is provided. Raise an error and exit.
-            raise ValueError(
-                "No leaflet assigned! Please provide a list containing either two MDAnalysis.AtomGroup objects, "
-                "two valid MDAnalysis selection strings, or 'auto' to trigger automatic leaflet assignment.")
-
         if isinstance(leaflet_select, list):
             # If the argument leaflet_select is a list, the user specified their own leaflet selection. The code
             # checks if there are exactly two groups and raises an assertion if not. It then stores the provided
@@ -241,8 +239,6 @@ class LeafletAnalysisBase(AnalysisBase):
                         self.leaflet_selection_no_sterol[str(i)] = self.universe.select_atoms(leaflet_select[i])
                     except Exception as e:
                         raise ValueError("Please provide a valid MDAnalysis selection string!") from e
-
-                    # TODO: Check for atom number in upper and lower leaflet and raise a Warning
                 else:
                     raise ValueError("Please provide an MDAnalysis.AtomGroup or a valid MDAnalysis selection string!")
 
@@ -259,11 +255,11 @@ class LeafletAnalysisBase(AnalysisBase):
             # Leaflet "0" is treated as the upper and leaflet "1" as the lower leaflet throughout DomHMM
             self.check_leaflet_assignment(self.leaflet_selection_no_sterol)
 
-        elif leaflet_select.lower() == "auto":
+        elif isinstance(leaflet_select, str) and leaflet_select.lower() == "auto":
             # 'auto' should trigger an automated leaflet assignment pipeline
             # (e.g., LeafletFinder provided by MDAnalysis)
             self.leaflet_selection_no_sterol = self.get_leaflets()
-
+            log.info("Leaflet selection is done with automatic leaflet assignment via LeafletFinder.")
         else:
             # An unknown argument is provided for leaflet_select
             raise ValueError(

@@ -54,9 +54,10 @@ Leaflet assignment
   adjust ``leaflet_kwargs`` or provide the leaflets manually.
 * **Update intervals.** By default (``lipid_leaflet_rate=None``), lipids are assigned to leaflets only once, when
   ``PropertyCalculation`` is created (at the current frame of the trajectory, normally the first frame), so lipids
-  undergoing flip-flop keep their initial leaflet. Sterols are re-assigned every
-  ``sterol_leaflet_rate`` analysed frames (default ``1``, i.e. every frame), and between two updates they keep their
-  previous assignment.
+  undergoing flip-flop keep their initial leaflet. Use ``lipid_leaflet_rate=1`` to update the assignment in every
+  analysed frame if phospholipid flip-flops can occur; this adds only a few milliseconds per frame. Sterols are
+  re-assigned every ``sterol_leaflet_rate`` analysed frames (default ``1``, i.e. every frame), and between two updates
+  they keep their previous assignment.
 * **Sterols lying flat in the membrane.** Sterols with :math:`S_{CC} < -0.25` are considered to lie flat between the
   leaflets. In such frames they are excluded from the area per lipid calculation, their properties are set to ``NaN``,
   and their leaflet assignment is set to ``-1``.
