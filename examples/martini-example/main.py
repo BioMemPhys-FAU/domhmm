@@ -33,14 +33,11 @@ if __name__ == "__main__":
 
     model = domhmm.PropertyCalculation(universe_or_atomgroup=universe,
                                        membrane_select=membrane_select,
-                                       leaflet_select="auto",
                                        heads=heads,
                                        sterol_heads=sterol_heads,
                                        sterol_tails=sterol_tails,
                                        tails=tails,
                                        result_plots=True,
-                                       parallel_clustering=True,
-                                       verbose=True,
                                        )
 
     # run option can be updated by parameters such as start=0, stop=100, step=5

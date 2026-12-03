@@ -26,9 +26,7 @@ if __name__ == "__main__":
 
     # leaflet_kwargs should contain all head group atoms/molecules of lipids for LeafletFinder function
     model = domhmm.PropertyCalculation(universe_or_atomgroup=uni,
-                                       leaflet_kwargs={"select": "name P*", "pbc": True},
                                        membrane_select=membrane_select,
-                                       leaflet_select="auto",
                                        heads=heads,
                                        sterol_heads=sterol_heads,
                                        sterol_tails=sterol_tails,
