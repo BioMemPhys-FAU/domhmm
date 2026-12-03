@@ -208,7 +208,8 @@ model = domhmm.PropertyCalculation(universe_or_atomgroup=uni,
                                        sterol_heads=sterol_heads,
                                        sterol_tails=sterol_tails,
                                        tails=tails,
-                                       result_plots=True)
+                                       result_plots=True,
+                                       seed=42)
 model.run()
 ```
 - In this example, there are two lipids and one sterol with automatic leaflet detection option
@@ -216,6 +217,7 @@ model.run()
 - Be aware that for sterol tails configuration first element of the array represents the head part and the second element represents the tail part
 - You can change the run configuration to decide start frame, end frame, and step size such as `model.run(start=0, stop=100, step=5)`
 - `membrane_select` is used to select residues of membranes. There should be no other residues besides membrane ones
+- `seed` makes the analysis reproducible. The model trainings and the significance test of the Getis-Ord statistic are stochastic, and runs with the same seed and settings give the same results. Without a seed, a random one is drawn and stored in `model.results["seed"]`, so the run can be repeated later
 - Since `result_plots` option is set to enable, intermediate plots will be shown as in the below image. 
 ![Example Script Intermediate Plots](docs/images/Figure1_v1.png)
 
