@@ -186,6 +186,8 @@ class TestDomhmm:
             assert len(analysis.results['HMM_Pred']) == 3
             assert analysis.results['HMM_Pred'].keys() == {'DPPC', 'DIPC', 'CHOL'}
         assert len(analysis.results['Getis_Ord']) == 4
+        # The fixed test seed from the default inputs is used and stored
+        assert analysis.results["seed"] == utils.TEST_SEED
 
     def test_domhmm_imported(self):
         """
@@ -274,7 +276,7 @@ class TestDomhmm:
         than the illustrative example in the book chapter.
         """
 
-        #Generate a toy weight matrix 
+        # Generate a toy weight matrix
         # wij = 1 if lipid i & j are directly neighbored, else 0
         # wii = 1
 
@@ -303,8 +305,7 @@ class TestDomhmm:
         #Calculate the Getis-Ord statistic for modified scheme
         go_stat = analysis.calc_getis_ord(weight_matrix = W, order_states = O, use_average = False)
         assert np.allclose(go_stat.min(), -9.242495810848892)
-        assert np.allclose(go_stat.max(), -5.545497486509336)        
-        
+        assert np.allclose(go_stat.max(), -5.545497486509336)
 
     def test_pbc_center(self, universe):
         """

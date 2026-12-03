@@ -8,6 +8,8 @@ import MDAnalysis as mda
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 TPR_FILE = os.path.join(DATA_DIR, "mem.tpr")
 XTC_FILE = os.path.join(DATA_DIR, "md_center_mol_last2mus.xtc")
+# Fixed seed for all tests, so that every test run trains the same models and finds the same domains
+TEST_SEED = 2024
 
 
 def make_universe(*transformations):
@@ -25,7 +27,8 @@ def default_inputs():
     General inputs shared by LeafletAnalysisBase and PropertyCalculation tests.
     A new dictionary is returned on every call, so tests can modify it freely.
     """
-    return {"membrane_select": "resname DPPC DIPC CHOL",
+    return {"seed": TEST_SEED,
+            "membrane_select": "resname DPPC DIPC CHOL",
             "heads": {"DPPC": "PO4",
                       "DIPC": "PO4"},
             "tails": {"DPPC": [["C1B", "C2B", "C3B", "C4B"], ["C1A", "C2A", "C3A", "C4A"]],

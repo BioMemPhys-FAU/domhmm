@@ -82,6 +82,12 @@ class LeafletAnalysisBase(AnalysisBase):
         Perform the hierarchical clustering in parallel
     n_init_hmm: int
         Number of repeats for HMM model trainings
+    seed: Union[None, int]
+        Seed for the random number generator that controls all stochastic steps of the analysis: the initialization
+        of the Gaussian mixture models and the hidden Markov models, and the permutations used for the significance
+        thresholds of the Getis-Ord statistic. Two runs with the same seed, input and settings give identical
+        results. If None (default), a random seed is drawn, logged, and stored in ``results["seed"]`` so that the
+        run can be repeated.
 
     Attributes
     ----------
@@ -106,6 +112,8 @@ class LeafletAnalysisBase(AnalysisBase):
     frames: numpy.ndarray
         array of Timestep frame indices. Only exists after calling
         :meth:`.run`
+    seed: int
+        Seed of the random number generator used by the analysis (either the user-provided one or a drawn one)
     """
 
     def __init__(
@@ -133,6 +141,7 @@ class LeafletAnalysisBase(AnalysisBase):
             n_init_hmm: int = 2,
             do_clustering: bool = True,
             parallel_clustering: bool = False,
+            seed: Union[None, int] = None,
             **kwargs
     ):
         # the below line must be kept to initialize the AnalysisBase class!
@@ -164,6 +173,11 @@ class LeafletAnalysisBase(AnalysisBase):
         self.use_average_getis_ord = use_average_getis_ord
         self.do_clustering = do_clustering
         self.parallel_clustering = parallel_clustering
+        self.seed = self._check_seed(seed)
+        log.info("Random seed of the analysis: %s (pass seed=%s to reproduce this run).", self.seed, self.seed)
+        # Random number generator for all stochastic steps. It is re-created from the seed at the beginning of the
+        # conclusion step, so that repeated calls of run() on the same object give identical results.
+        self._rng = np.random.default_rng(self.seed)
         trained_hmms = {} if trained_hmms is None else trained_hmms
 
         assert heads.keys() == tails.keys(), "Heads and tails don't contain same residue names"
@@ -399,6 +413,19 @@ class LeafletAnalysisBase(AnalysisBase):
         self.sterol_tails_selection = self.get_sterol_tails()
 
         self.all_heads = self.get_heads()
+
+    @staticmethod
+    def _check_seed(seed):
+        """
+        Check that the seed is None or an integer between 0 and 2**32 - 1. If it is None, draw a new
+        seed from the operating system's entropy source, so that every run has a known seed.
+        """
+        if seed is None:
+            return int(np.random.SeedSequence().generate_state(1)[0])
+        if isinstance(seed, (bool, np.bool_)) or not isinstance(seed, (int, np.integer)) \
+                or not 0 <= seed < 2 ** 32:
+            raise ValueError(f"'seed' must be None or an integer between 0 and 2**32 - 1, but {seed!r} was given.")
+        return int(seed)
 
     @staticmethod
     def _check_rate(rate, name, allow_none):

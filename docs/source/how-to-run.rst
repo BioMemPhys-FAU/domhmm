@@ -221,6 +221,30 @@ Parameter option for reusing past DomHMM HMM models. If there are several analys
 
 Number of repeats for HMM model training. HMM models can be trained multiple times to achieve better performance.
 
+* ``seed``
+
+Seed for the random number generator of the analysis. Several steps of DomHMM are stochastic: the initialization of the Gaussian Mixture Models (``n_init`` random starts), the initialization of the Hidden Markov Models (``n_init_hmm`` random starts), and the permutations that determine the significance thresholds of the Getis-Ord statistic. All of them are controlled by ``seed``, so two runs with the same seed, input and settings give the same models, order states, significance thresholds and domains. DomHMM does not use or change NumPy's global random number generator.
+
+In default, it is ``None``. Then, a seed is drawn randomly, written to the log and stored in ``model.results["seed"]``, so every run can be repeated afterwards.
+
+.. code-block::
+
+    model = domhmm.PropertyCalculation( ... ,
+                                       seed=42)
+    model.run()
+
+    # Without a user-defined seed, the drawn seed can be used to repeat the run
+    model = domhmm.PropertyCalculation( ... )
+    model.run()
+    model_2 = domhmm.PropertyCalculation( ... ,
+                                         seed=model.results["seed"])
+
+Every Gaussian Mixture Model and every Hidden Markov Model receives its own ``random_state`` drawn from this seed. If ``random_state`` is set explicitly in ``gmm_kwargs`` or ``hmm_kwargs``, the given value is used instead. Note that a fixed integer ``random_state`` in ``hmm_kwargs`` gives all ``n_init_hmm`` repeats the same initial conditions.
+
+.. note::
+
+    Results are reproducible for the same versions of DomHMM and its dependencies. With multithreaded linear algebra libraries (BLAS/OpenMP), the last digits of the fitted model parameters (around a relative difference of :math:`10^{-10}`) can vary between runs, because the order of floating-point summations is not fixed. In our tests, this did not change predicted order states, significance thresholds or domains. Bit-identical model parameters can be obtained by restricting the libraries to one thread, e.g., with ``OMP_NUM_THREADS=1``.
+
 * ``frac``
 
 The fraction of box length in x and y outside the unit cell is considered for area per lipid calculation by Voronoi. It is an optimization process parameter that is set to 0.5 as the default.

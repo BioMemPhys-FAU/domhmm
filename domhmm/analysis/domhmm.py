@@ -408,6 +408,10 @@ class PropertyCalculation(LeafletAnalysisBase):
         Extract the obtained data and put them into a clear and accessible data structure
         """
         log.info("Conclusion step is starting.")
+        # Re-create the random number generator from the seed, so that every run() call with the same seed gives
+        # identical models, significance thresholds and domains
+        self._rng = np.random.default_rng(self.seed)
+        self.results["seed"] = self.seed
         self.prepare_train_data()
         # -------------------------------------------------------------
 
@@ -537,6 +541,29 @@ class PropertyCalculation(LeafletAnalysisBase):
                                                                [0, 1 + self.max_tail_len + i]]
                 self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
 
+    def _seeded_kwargs(self, model_kwargs):
+        """
+        Return a copy of the model arguments with a ``random_state`` drawn from the analysis' random number generator.
+
+        Every model gets its own integer seed, so the repeated HMM fits (n_init_hmm) start from different initial
+        conditions while the whole analysis stays reproducible for a given seed. A ``random_state`` that the user
+        set explicitly in gmm_kwargs or hmm_kwargs is kept.
+
+        Parameters
+        ----------
+        model_kwargs : dict
+            Additional parameters for mixture.GaussianMixture or hmmlearn.hmm.GaussianHMM
+
+        Returns
+        -------
+        seeded_kwargs : dict
+            Copy of model_kwargs including a random_state
+        """
+        seeded_kwargs = dict(model_kwargs)
+        if seeded_kwargs.get("random_state") is None:
+            seeded_kwargs["random_state"] = int(self._rng.integers(np.iinfo(np.int32).max))
+        return seeded_kwargs
+
     # ------------------------------ FIT GAUSSIAN MIXTURE MODEL ------------------------------------------------------ #
     def GMM(self, gmm_kwargs):
         """
@@ -560,7 +587,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                         # Remove NaN values from training data if it is sterol
                         if res in self.sterol_heads.keys():
                             gmm_data = gmm_data[~np.isnan(gmm_data)]
-                        gmm = mixture.GaussianMixture(n_components=2, **gmm_kwargs).fit(
+                        gmm = mixture.GaussianMixture(n_components=2, **self._seeded_kwargs(gmm_kwargs)).fit(
                             gmm_data.reshape(-1, features))
                         temp_dict[leaflet] = gmm
                     log.info("Leaflet %s, %s Gaussian Mixture Model is trained.", leaflet, res)
@@ -570,7 +597,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                 features = gmm_data.shape[2]
                 if res in self.sterol_heads.keys():
                     gmm_data = gmm_data[~np.isnan(gmm_data)]
-                gmm = mixture.GaussianMixture(n_components=2, **gmm_kwargs).fit(gmm_data.reshape(-1, features))
+                gmm = mixture.GaussianMixture(n_components=2, **self._seeded_kwargs(gmm_kwargs)).fit(gmm_data.reshape(-1, features))
                 self.results["GMM"][res] = gmm
                 log.info("%s Gaussian Mixture Model is trained.", res)
 
@@ -938,7 +965,7 @@ class PropertyCalculation(LeafletAnalysisBase):
             ghmm_i = GaussianHMM(n_components=2,
                                  means_prior=gmm.means_,
                                  covars_prior=gmm.covariances_,
-                                 **hmm_kwargs)
+                                 **self._seeded_kwargs(hmm_kwargs))
 
             # Check whether an optimization of the mean vectors and the covariance matrices is requested
             # Optimization of means is not required  -> Take it from the Gaussian Mixture Model
@@ -1380,7 +1407,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                 # Get the order state of each lipid in the leaflet at the current time step
                 order_states = self.get_leaflet_step_order(leaflet=leaflet, step=step)
 
-                np.random.shuffle(order_states)
+                self._rng.shuffle(order_states)
 
                 # Number of neighbors per lipid -> The number is 0 (or close to 0) for not neighboured lipids
                 nneighbor = np.sum(weight_matrix > 1E-5, axis=1)
