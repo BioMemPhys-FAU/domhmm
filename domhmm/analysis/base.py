@@ -7,7 +7,8 @@ This module contains the :class:`LeafletAnalysisBase` class.
 """
 
 # ----PYTHON---- #
-import logging as log
+import logging
+import sys
 from typing import Union, Dict, Any
 
 import numpy as np
@@ -19,6 +20,38 @@ from MDAnalysis.analysis.leaflet import LeafletFinder
 # if TYPE_CHECKING:
 from MDAnalysis.core.universe import Universe, AtomGroup
 from MDAnalysis.lib.mdamath import triclinic_vectors
+
+# Module logger, child of the package logger "domhmm" (configured by configure_logging)
+log = logging.getLogger(__name__)
+
+
+def configure_logging(verbose):
+    """
+    Configure the output of DomHMM's logger "domhmm".
+
+    DomHMM never changes the root logger, which belongs to the user's script. With ``verbose=True``, the "domhmm"
+    logger reports INFO messages (progress of the analysis). If the user has not configured logging (the root logger has
+    no handlers), a handler printing to stdout is added once; otherwise the messages are passed on to the user's
+    handlers, so they are not printed twice. With ``verbose=False``, only warnings and errors are reported.
+
+    Parameters
+    ----------
+    verbose : bool
+        Report the progress of the analysis
+    """
+    logger = logging.getLogger("domhmm")
+    own_handlers = [handler for handler in logger.handlers if getattr(handler, "domhmm_verbose", False)]
+    if verbose:
+        logger.setLevel(logging.INFO)
+        if not own_handlers and not logging.getLogger().handlers:
+            handler = logging.StreamHandler(sys.stdout)
+            handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(message)s"))
+            handler.domhmm_verbose = True
+            logger.addHandler(handler)
+    else:
+        logger.setLevel(logging.WARNING)
+        for handler in own_handlers:
+            logger.removeHandler(handler)
 
 
 class LeafletAnalysisBase(AnalysisBase):
@@ -148,6 +181,8 @@ class LeafletAnalysisBase(AnalysisBase):
             seed: Union[None, int] = None,
             **kwargs
     ):
+        # Configure the output first, so that also the messages of the initialization are shown with verbose=True
+        configure_logging(verbose)
         # the below line must be kept to initialize the AnalysisBase class!
         super().__init__(universe_or_atomgroup.trajectory, **kwargs)
         # after this you will be able to access `self.results`

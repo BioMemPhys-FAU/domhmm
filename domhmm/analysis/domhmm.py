@@ -6,8 +6,7 @@ This module contains the :class:`PropertyCalculation` class.
 
 """
 
-import logging as log
-import sys
+import logging
 import matplotlib.pyplot as plt
 import numpy as np
 from hmmlearn.hmm import GaussianHMM
@@ -19,7 +18,9 @@ from scipy import stats
 from sklearn import mixture
 from tqdm import tqdm
 from matplotlib.backends.backend_pdf import PdfPages
-from .base import LeafletAnalysisBase
+from .base import LeafletAnalysisBase, configure_logging
+
+log = logging.getLogger(__name__)
 
 
 class PropertyCalculation(LeafletAnalysisBase):
@@ -39,8 +40,8 @@ class PropertyCalculation(LeafletAnalysisBase):
         Attributes
         ----------
         """
-        if self.verbose:
-            log.basicConfig(level=log.INFO, stream=sys.stdout)
+        # Apply the verbose option again, in case it was changed after the initialization
+        configure_logging(self.verbose)
         log.info("Preparation Step")
         # Initialize result storage dictionaries
         self.results.train_data_per_type = {}
