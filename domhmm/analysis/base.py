@@ -1,25 +1,21 @@
 """
-DomHMM --- :mod:`domhmm.analysis.LeafletAnalysisBase`
-===========================================================
+LeafletAnalysisBase --- :mod:`domhmm.analysis.base`
+===================================================
 
 This module contains the :class:`LeafletAnalysisBase` class.
-
 """
-
-# ----PYTHON---- #
 import logging
 import sys
-from typing import Union, Dict, Any
+from typing import Any, Dict, Union
 
 import numpy as np
 import sklearn
 from MDAnalysis.analysis import distances
-# ----MDANALYSIS---- #
 from MDAnalysis.analysis.base import AnalysisBase
 from MDAnalysis.analysis.leaflet import LeafletFinder
-# if TYPE_CHECKING:
-from MDAnalysis.core.universe import Universe, AtomGroup
-from . import validation, helpers
+from MDAnalysis.core.universe import AtomGroup, Universe
+
+from . import helpers, validation
 
 # Module logger, child of the package logger "domhmm" (configured by configure_logging)
 log = logging.getLogger(__name__)
@@ -58,7 +54,7 @@ class LeafletAnalysisBase(AnalysisBase):
     """
     LeafletAnalysisBase class.
 
-    This class marks the start point for each analysis method. 
+    This class marks the start point for each analysis method.
 
     It connects to the MDAnalysis core library, setups the MDAnalysis universe, and provides coordinates for each
     membrane leaflet.
@@ -89,10 +85,10 @@ class LeafletAnalysisBase(AnalysisBase):
     sterol_heads: Dict[str, Any]
         dictionary containing residue name and atom selection for sterol head groups
     sterol_tails: Dict[str, Any]
-         dictionary containing residue name and atom selection for sterol tail groups
-         (head as first, tail beginning as second)
+        dictionary containing residue name and atom selection for sterol tail groups
+        (head as first, tail beginning as second)
     tmd_protein_list: Union["auto", List[AtomGroup], List[str]]
-         Transmembrane domain protein list to include area per lipid calculation
+        Transmembrane domain protein list to include area per lipid calculation
     frac: float
         fraction of box length in x and y outside the unit cell considered for Voronoi calculation
     p_value: float
@@ -172,7 +168,7 @@ class LeafletAnalysisBase(AnalysisBase):
             sterol_leaflet_rate: int = 1,
             asymmetric_membrane: bool = False,
             verbose: bool = True,
-            use_average_getis_ord = False,
+            use_average_getis_ord: bool = False,
             result_plots: bool = False,
             trained_hmms: Dict[str, Any] = None,
             n_init_hmm: int = 2,
@@ -185,11 +181,8 @@ class LeafletAnalysisBase(AnalysisBase):
         configure_logging(verbose)
         # the below line must be kept to initialize the AnalysisBase class!
         super().__init__(universe_or_atomgroup.trajectory, **kwargs)
-        # after this you will be able to access `self.results`
-        # `self.results` is a dictionary-like object
-        # that can be used to store and retrieve results
-        # See more at the MDAnalysis documentation:
-        # https://docs.mdanalysis.org/stable/documentation_pages/analysis/base.html?highlight=results#MDAnalysis.analysis.base.Results
+        # After this, `self.results` (a dictionary-like object to store and retrieve results) is available. See more at
+        # the MDAnalysis documentation: https://docs.mdanalysis.org/stable/documentation_pages/analysis/base.html
         self.resid_tails_selection = {}
         self.universe = universe_or_atomgroup.universe
         self.membrane = universe_or_atomgroup.select_atoms(membrane_select)
@@ -248,8 +241,7 @@ class LeafletAnalysisBase(AnalysisBase):
         self.check_box(self.universe.dimensions)
         self.check_head_atoms()
 
-        # -----------------------------------------------------------------LEAFLETS----------------------------------- #
-
+        # ------------------------------ LEAFLETS -------------------------------------------------------------------- #
         if isinstance(leaflet_select, list):
             # If the argument leaflet_select is a list, the user specified their own leaflet selection. The code
             # checks if there are exactly two groups and raises an assertion if not. It then stores the provided
@@ -301,7 +293,7 @@ class LeafletAnalysisBase(AnalysisBase):
                 "No leaflet assigned! Please provide a list containing either two MDAnalysis.AtomGroup objects, "
                 "two valid MDAnalysis selection strings, or 'auto' to trigger automatic leaflet assignment.")
 
-        # -----------------------------------------------------------------Transmembrane Domains --------------------- #
+        # ------------------------------ TRANSMEMBRANE DOMAINS ------------------------------------------------------- #
         if isinstance(tmd_protein_list, list):
             # Initialize empty dictionary to store AtomGroups
             self.tmd_protein = {"0": [], "1": []}
@@ -335,51 +327,43 @@ class LeafletAnalysisBase(AnalysisBase):
                 "Please provide tdm_protein_list in list format such as [{'0': upper leaflet related 3 atom, "
                 "'1': lower leaflet related 3 atom }, {'0': ..., '1': ...}]. Every dictionary stands for an "
                 "individual transmembrane protein.")
-        # -----------------------------------------------------------------HMMs--------------------------------------- #
-
+        # ------------------------------ HMMS ------------------------------------------------------------------------ #
         # Check for user-specified trained HMM
         if not any(trained_hmms):
             # Carry on if there is no trained HMM provided -> Will train HMM(s) later on
             self.trained_hmms = trained_hmms
-
         else:
             # User-specified trained HMM provided, check for consistency with expected format
 
-            # Check for assymmetric membrane
+            # Check for asymmetric membrane
             if self.asymmetric_membrane:
                 # Asymmetric membrane functionality was triggered! Assuming same/different lipid types per leaflet
                 # Structure of the expected dictionary: {ResnameA: {0: HMM0A, 1: HMM1A}, ResnameB: {0: HMM0B,
                 # 1: HMM1B}, ResnameC: {0: None, 1: HMM1B}, ...}
 
                 # Iterate over each entry and check for validity of input
-                for lipid, hmms in zip(trained_hmms.keys(), trained_hmms.values()):
-
+                for lipid, hmms in trained_hmms.items():
                     # Expected format of object "hmms" right now: {0: HMM0X, 1: HMM1X}
-
                     assert lipid in self.membrane.residues.resnames, f"{lipid} not found in membrane. Maybe a typo?"
 
                     # Check if correct number of HMMs per lipid is given
-                    assert len(
-                        hmms.keys()) == 2, (f'Too many/less HMMs provided for lipid type {lipid}.'
-                                            + "\nPlease provide exactly two ({0:...,1:...}) or do not trigger "
-                                              "'asymmetric_membrane'!\nIf a lipid is not present in one leaflet, "
-                                              "use 'None'.")
+                    assert len(hmms.keys()) == 2, (f"Too many/less HMMs provided for lipid type {lipid}.\n"
+                                                   "Please provide exactly two ({0:...,1:...}) or do not trigger "
+                                                   "'asymmetric_membrane'!\nIf a lipid is not present in one leaflet, "
+                                                   "use 'None'.")
 
                     # Check for correct labelling of leaflets
-                    assert (0 in hmms.keys()) and (
-                            1 in hmms.keys()), "Provide suitable keys (i.e., 0, 1) for the leaflets!"
+                    assert 0 in hmms.keys() and 1 in hmms.keys(), "Provide suitable keys (i.e., 0, 1) for the leaflets!"
 
                     # Iterate over leaflets
                     for leaflet in range(2):
-
                         # Expected format of object "hmms[leaflet]" right now: HMMYX
-
                         # If a lipid is not present in one of the leaflets a None is expected instead of a trained HMM
                         if hmms[leaflet] is None:
                             # If no HMM was provided then this lipid should be not part of this leaflet. Sterols are
                             # expected to flip, therefore always two HMM should be provided for sterol types...
-                            assert (lipid not in self.leaflet_selection_no_sterol[
-                                str(leaflet)].residues.resnames and lipid not in self.sterol_heads.keys()), \
+                            assert (lipid not in self.leaflet_selection_no_sterol[str(leaflet)].residues.resnames
+                                    and lipid not in self.sterol_heads.keys()), \
                                 (f"Found lipid {lipid} in leaflet {leaflet}, but no HMM was found!\nPlease provide a "
                                  f"valid HMM for this lipid in this leaflet!\nNote, for sterols always two HMMs are "
                                  f"expected!")
@@ -388,8 +372,8 @@ class LeafletAnalysisBase(AnalysisBase):
                             continue
 
                         # Check if lipid is in this leaflet or if lipid is a sterol
-                        assert lipid in self.leaflet_selection_no_sterol[
-                            str(leaflet)].residues.resnames or lipid in self.sterol_heads.keys(), \
+                        assert (lipid in self.leaflet_selection_no_sterol[str(leaflet)].residues.resnames
+                                or lipid in self.sterol_heads.keys()), \
                             (f"Could not find lipid/sterol {lipid} in leaflet {leaflet}. Provide only HMMs for lipids "
                              f"that are present in this leaflet!")
 
@@ -403,17 +387,16 @@ class LeafletAnalysisBase(AnalysisBase):
                                 f"HMM check failed with {hmmerror}! Could not sample a single point from the provided "
                                 f"HMM for lipid {lipid} in leaflet {leaflet}. Check your model!") from hmmerror
 
-                # If everthing works until here, it is assumed that all provided HMMs are valid and can be used later on
+                # If everything works until here, it is assumed that all provided HMMs are valid and can be used
+                # later on
                 self.trained_hmms = trained_hmms
-
             else:
                 # Symmetric membrane is assumed!
                 # Assuming same lipid types per leaflet
                 # Structure of the expected dictionary: {ResnameA: HMMA, ResnameB: HMMB, ResnameC: HMMC, ...}
 
                 # Iterate over each entry and check for validity of input
-                for lipid, hmms in zip(trained_hmms.keys(), trained_hmms.values()):
-
+                for lipid, hmms in trained_hmms.items():
                     assert lipid in self.membrane.residues.resnames, f"{lipid} not found in membrane. Maybe a typo?"
 
                     # If all checks passed, we can assume that "something" should be and is present. Now, check
@@ -426,11 +409,11 @@ class LeafletAnalysisBase(AnalysisBase):
                             f"HMM check failed with {hmmerror}! Could not sample a single point from the provided HMM "
                             f"for lipid {lipid}. Check your model!") from hmmerror
 
-                # If everthing works until here, it is assumed that all provided HMMs are valid and can be used later on
+                # If everything works until here, it is assumed that all provided HMMs are valid and can be used
+                # later on
                 self.trained_hmms = trained_hmms
 
-        # --------------------------------------HOUSE KEEPING-------------------------------------- #
-
+        # ------------------------------ HOUSE KEEPING --------------------------------------------------------------- #
         # Save unique residue names
         _, idx = np.unique(self.membrane.resnames, return_index=True)
         self.unique_resnames = self.membrane.resnames[np.sort(idx)]
@@ -456,7 +439,6 @@ class LeafletAnalysisBase(AnalysisBase):
     check_leaflet_assignment = validation.check_leaflet_assignment
 
     def get_leaflets(self):
-
         """
         Automatically assign non-sterol compounds to the upper and lower leaflet of a bilayer using the
         MDAnalysis.LeafletFinder.
@@ -497,7 +479,6 @@ class LeafletAnalysisBase(AnalysisBase):
         return leaflet_selection
 
     def get_leaflets_sterol(self):
-
         """
         Assign sterol compounds to the upper and lower leaflet of a bilayer using a distance cut-off.
         """
@@ -538,15 +519,15 @@ class LeafletAnalysisBase(AnalysisBase):
         Retrieve the residue indices for each residue and store it in a new dictionary.
 
         Returns
-        ---------- 
+        -------
         residue_ids: dict
             dictionary for each residue containing residue ids of it.
         """
 
-        # Init empty dict to store atom selection of resids
+        # Init empty dict to store the residue ids of each residue type
         residue_ids = {}
 
-        # Iterate over found leaflets
+        # Iterate over lipid and sterol types
         for resname, head in self.heads.items():
             query_str = f"name {head} and resname {resname}"
             residue_ids[resname] = self.universe.select_atoms(query_str).resids
@@ -560,15 +541,15 @@ class LeafletAnalysisBase(AnalysisBase):
         Make an atomgroup containing all head groups (lipids + sterols).
 
         Returns
-        ----------
+        -------
         all_heads: MDAnalysis.AtomGroup
             AtomGroup containing headgroups of all lipids and sterols
         """
 
-        # Init empty dict to store atom selection of resids
+        # Init empty list to store the selection strings of the head groups
         selection_strings = []
 
-        # Iterate over found leaflets
+        # Iterate over lipid and sterol types
         for resname, head in self.heads.items():
             selection_strings.append(f"(name {head} and resname {resname})")
         for resname, head in self.sterol_heads.items():
@@ -585,11 +566,10 @@ class LeafletAnalysisBase(AnalysisBase):
         """
         Make atomgroups for sterols
 
-        Attributes
-        ----------
+        Returns
+        -------
         sterols_tail: dict
             dictionary containing the tail atomgroups for each sterol
-
         """
 
         # Init empty dicts
@@ -604,13 +584,12 @@ class LeafletAnalysisBase(AnalysisBase):
         return sterols_tail
 
     def get_lipid_tails(self):
-
         """
         Make atomgroups for tailgroups for each chain of residues
 
-        Attributes
-        ----------
-        self.resid_tails_selection: dict
+        Returns
+        -------
+        resid_tails_selection: dict
             dictionary containing the tail atomgroups for all residues each tail
         """
         # Temporary dictionary for query collection of tails
@@ -624,7 +603,7 @@ class LeafletAnalysisBase(AnalysisBase):
                 # Prepare a MDAnalysis selection string (I.e. ['C22', 'H2R'] -> 'name C22 or name H2R')
                 tail_sele_str = 'name ' + ' or name '.join(tail)
                 # Select for correct lipid type
-                # (I.e. I.e. ['C22', 'H2R'] -> 'name C22 or name H2R' -> 'resname POPC and ('name C22 or name H2R')')
+                # (I.e. ['C22', 'H2R'] -> 'name C22 or name H2R' -> 'resname POPC and ('name C22 or name H2R')')
                 tail_sele_str = f'(resname {resname} and ({tail_sele_str}))'
                 tail_select_list.setdefault(i, []).append(tail_sele_str)
         # Create tail selection dictionary for each chain

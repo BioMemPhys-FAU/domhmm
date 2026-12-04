@@ -1,9 +1,13 @@
+"""
+Calculation functions of DomHMM: order parameter, area per lipid, Voronoi weight matrix, Getis-Ord statistic, core
+lipid assignment and hierarchical clustering.
+"""
 import numpy as np
-from scipy.spatial import Voronoi, ConvexHull
 from MDAnalysis.lib.distances import minimize_vectors
+from scipy.spatial import ConvexHull, Voronoi  # pylint: disable=no-name-in-module
+
 
 def calc_order_parameter(chain):
-
     """
     Calculate average Scc order parameters per acyl chain according to the equation:
 
@@ -56,8 +60,8 @@ def calc_order_parameter(chain):
 
     return s_cc
 
-def area_per_lipid_vor(coor_xy, boxdim, frac):
 
+def area_per_lipid_vor(coor_xy, boxdim, frac):
     """
     Calculation of the area per lipid employing Voronoi tessellation on coordinates mapped to the xy plane.
     The function takes also the periodic boundary conditions of the box into account.
@@ -73,7 +77,7 @@ def area_per_lipid_vor(coor_xy, boxdim, frac):
 
     Returns
     -------
-    vor : Voronoi Tesselation
+    vor : Voronoi Tessellation
         Scipy's Voronoi Diagram object
     apl : Area per lipid
         Area per lipid based on Scipy's Voronoi Diagram
@@ -100,7 +104,6 @@ def area_per_lipid_vor(coor_xy, boxdim, frac):
             # Multiply the coordinates in a direction
             pbc[k * ncoor: (k + 1) * ncoor, 0] = coor_xy[:, 0] % bx + i * bx
             pbc[k * ncoor: (k + 1) * ncoor, 1] = coor_xy[:, 1] % by + j * by
-
             k += 1
 
     # Create a boolean mask for positions within the unit cell and a smaller fraction of positions outside the
@@ -134,14 +137,14 @@ def area_per_lipid_vor(coor_xy, boxdim, frac):
 
     return vor, apl, pbc_idx
 
-def calc_weight_matrix(vor, pbc_idx, coor_xy):
 
+def calc_weight_matrix(vor, pbc_idx, coor_xy):
     """
     Calculate the weight factors between neighbored lipid pairs based on a Voronoi tessellation.
 
     Parameters
     ----------
-    vor : Voronoi Tesselation
+    vor : Voronoi Tessellation
         Scipy's Voronoi Diagram object
     pbc_idx : Indices
         Unit cell indices of periodic image coordinates
@@ -187,7 +190,6 @@ def calc_weight_matrix(vor, pbc_idx, coor_xy):
     # the unit cell. Applying the modulus operator "%" will allow an indexing of the "weight_matrix". However, some
     # of the indices in "unit_cell_point" will be doubled that shouldn't be an issue since the same weight factor is
     # then just put several times in the same entry of the array (no summing or something similar!)
-    # Previous: unit_cell_point = vor.ridge_points[mask_unit_cell] % ncoor
 
     # Transform the indices in vor.ridge_points back to unit cell indices -> Filter than for all indices of
     # ridges that contain members of the unit cell
@@ -197,19 +199,26 @@ def calc_weight_matrix(vor, pbc_idx, coor_xy):
     weight_matrix[unit_cell_point[:, 1], unit_cell_point[:, 0]] = wij[mask_unit_cell]
     return weight_matrix
 
-def calc_getis_ord(weight_matrix, order_states, use_average):
 
+def calc_getis_ord(weight_matrix, order_states, use_average):
     """
-    Calculation of the Getis Ord statistic. The function distinguish between the "classic" Getis-Ord statistic
+    Calculation of the Getis Ord statistic. The function distinguishes between the "classic" Getis-Ord statistic
     as used by Park & Im (10.1021/acs.jctc.8b00828, 2019) and the modification proposed by Trollmann & Böckmann
     (10.1016/bs.mie.2024.03.006, 2024).
 
+    Parameters
+    ----------
     weight_matrix : numpy.ndarray
-        Weights from the Voronoi Tesselation
+        Weights from the Voronoi Tessellation
     order_states : numpy.ndarray
         Average Scc order parameters for each considered lipid
     use_average : bool
         True : Use "classic" Getis-Ord, False: Use modification
+
+    Returns
+    -------
+    g_star : numpy.ndarray
+        G*i value of each lipid
     """
 
     n = weight_matrix.shape[0]
@@ -223,11 +232,11 @@ def calc_getis_ord(weight_matrix, order_states, use_average):
     # Employ matrix-vector multiplication
     so = weight_matrix @ order_states
 
-    # Calculate the nominator for G*i
+    # Calculate the numerator for G*i
     if use_average:
         nom = so - w_star_i * np.mean(order_states)
     else:
-        #Use the modification from Trollmann & Böckmann
+        # Use the modification from Trollmann & Böckmann
         nom = so - w_star_i * 0.5
 
     # Calculate the denominator for G*i
@@ -237,8 +246,8 @@ def calc_getis_ord(weight_matrix, order_states, use_average):
 
     return g_star
 
-def assign_core_lipids(weight_matrix_f, g_star_i_f, order_states_f, w_ii_f, z_score):
 
+def assign_core_lipids(weight_matrix_f, g_star_i_f, order_states_f, w_ii_f, z_score):
     """
     Assign lipids as core members (aka lipids with a high positive autocorrelation)
     depending on the Getis-Ord spatial local autocorrelation statistic.
@@ -256,11 +265,10 @@ def assign_core_lipids(weight_matrix_f, g_star_i_f, order_states_f, w_ii_f, z_sc
     z_score: dict
         Contains boundary of the reaction region
 
-
     Returns
     -------
     core_lipids : numpy.ndarray (bool)
-       Contains a TRUE value if the lipid is a core member, otherwise it FALSE
+        Contains a TRUE value if the lipid is a core member, otherwise it FALSE
     """
 
     # Define boundary of the reaction region
@@ -282,7 +290,7 @@ def assign_core_lipids(weight_matrix_f, g_star_i_f, order_states_f, w_ii_f, z_sc
         # Check how tightly the lipids are connected to the core members
         new_core_lipids = (weight_matrix_f[core_lipids].sum(0) > w_ii_f) & low_corr
 
-        # Assign lipids to core members if condition is full-filled
+        # Assign lipids to core members if condition is fulfilled
         core_lipids[new_core_lipids] = True
 
         # Update number of core lipids
@@ -291,8 +299,8 @@ def assign_core_lipids(weight_matrix_f, g_star_i_f, order_states_f, w_ii_f, z_sc
 
     return core_lipids
 
-def hierarchical_clustering(weight_matrix_f, w_ii_f, core_lipids):
 
+def hierarchical_clustering(weight_matrix_f, w_ii_f, core_lipids):
     """
     Hierarchical clustering approach to identify spatial related Lo domains.
 
@@ -309,7 +317,6 @@ def hierarchical_clustering(weight_matrix_f, w_ii_f, core_lipids):
     -------
     clusters : dict
         The dictionary contains each found cluster
-
     """
 
     # Row slicing of scipy sparse arrays is very slow inside the merge loops below. The matrix is small
@@ -326,22 +333,15 @@ def hierarchical_clustering(weight_matrix_f, w_ii_f, core_lipids):
 
     # Store clusters in a Python dictionary
     # Initialize all core lipids as clusters
-    clusters = dict(
-        zip(
-            core_lipids_id.astype("U"),
-            [[id] for id in core_lipids_id]
-        )
-    )
+    clusters = dict(zip(core_lipids_id.astype("U"), [[idx] for idx in core_lipids_id]))
 
     # Iterate until self-consistency is reached
     while n_clusters_old != n_clusters_new:
-
         # Get a list of the IDs of current clusters
         cluster_ids = list(clusters.keys())
 
         # Iterate over all clusters i
         for i, id_i in enumerate(cluster_ids):
-
             # If cluster i was already merged and deleted, skip it!
             if id_i not in clusters.keys():
                 continue
@@ -355,7 +355,6 @@ def hierarchical_clustering(weight_matrix_f, w_ii_f, core_lipids):
 
             # Iterate over all clusters j
             for id_j in cluster_ids[(i + 1):]:
-
                 # Do not merge a cluster with itself
                 if id_i == id_j:
                     continue
@@ -367,7 +366,7 @@ def hierarchical_clustering(weight_matrix_f, w_ii_f, core_lipids):
                 cluster_weights_j = np.sum(weight_matrix_f[clusters[id_j]], axis=0)
                 merge_condition_j = cluster_weights_j > w_ii_f
 
-                # If the condition is fullfilled for any lipid -> Merge the clusters
+                # If the condition is fulfilled for any lipid -> Merge the clusters
                 if np.any(merge_condition_i[clusters[id_j]]) or np.any(merge_condition_j[clusters[id_i]]):
                     # Merge cluster j into cluster i
                     clusters[id_i] += clusters[id_j]

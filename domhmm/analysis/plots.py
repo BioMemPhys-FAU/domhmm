@@ -10,15 +10,14 @@ from . import algorithms
 
 
 def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
-
     """
     Plot results of the Gaussian Mixture Model for each residue type.
     The function should help to spot flaws in the results of the Gaussian Mixture Model.
 
     The Gaussian Mixture Model in DomHMM is trained on a three-dimensional space (1 APL + 2 Acyl chains), hence also
-    its ouput (mean vectors and covariance matrices) are three-dimensional. However, plots in 3 dimensions are
+    its output (mean vectors and covariance matrices) are three-dimensional. However, plots in 3 dimensions are
     rather hard to understand, therefore we plot here the projections of the raw/fitted probability densities on the
-     xz, yz, and xy plane.
+    xz, yz, and xy plane.
 
     Parameters
     ----------
@@ -26,7 +25,7 @@ def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
         Resname of the actual residue type
     gmm_model : GaussianMixture Model
         Scikit-learn object
-    hmm_model : Hidden Markow Model
+    hmm_model : Hidden Markov Model
         hmmlearn object
     leaflet : int or None
         If membrane is asymmetric ensure that plots are made for upper and lower leaflet
@@ -53,7 +52,7 @@ def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
     cx = ["crimson", "cyan"]
     cx_hmm = ["orange", "hotpink"]
 
-    # Get trainings data for this type lipid and check if its asymmetric
+    # Get training data for this lipid type and check if it is asymmetric
     train_data_per_type = self.results["train_data_per_type"][resname][1]
 
     if leaflet is not None:
@@ -66,8 +65,7 @@ def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
 
     # Do the plot for non-sterolic lipid types
     if resname not in self.sterol_heads.keys():
-
-        # Init suplots
+        # Init subplots
         fig, ax = plt.subplots(1, 3, figsize=(35 * cm, 10 * cm))
 
         data = train_data_per_type.reshape(-1, 3)
@@ -87,11 +85,9 @@ def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
             # -------------------------------------------------------GMM--------------------------------------------
 
             # Area per Lipid (0) - Scc Chain A (1)
-            z0 = stats.multivariate_normal(gmm_model.means_[i][0:2], gmm_model.covariances_[i][:2, :2]).pdf(
-                xy01)
+            z0 = stats.multivariate_normal(gmm_model.means_[i][0:2], gmm_model.covariances_[i][:2, :2]).pdf(xy01)
             # Area per Lipid (0) - Scc Chain B (2)
-            z1 = stats.multivariate_normal(gmm_model.means_[i][::2], gmm_model.covariances_[i][::2, ::2]).pdf(
-                xy01)
+            z1 = stats.multivariate_normal(gmm_model.means_[i][::2], gmm_model.covariances_[i][::2, ::2]).pdf(xy01)
             # Scc Chain A (1) - Scc Chain B (2)
             z2 = stats.multivariate_normal(gmm_model.means_[i][1:], gmm_model.covariances_[i][1:, 1:]).pdf(xy2)
 
@@ -170,7 +166,6 @@ def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
 
     # Do the plot for sterolic lipid types
     else:
-
         # Init only one subplot
         fig, ax = plt.subplots(1, 1, figsize=(15 * cm, 15 * cm))
 
@@ -190,8 +185,7 @@ def mixture_plot(self, resname, gmm_model, hmm_model, leaflet=None, pdf=None):
 
             # Mark with a cross the means of the fitted Gaussians
             ax.scatter(gmm_model.means_[i][0], gmm_model.means_[i][1], marker="x", s=100, zorder=100,
-                       color=cx[i],
-                       label=f"GMM Mean {i}")
+                       color=cx[i], label=f"GMM Mean {i}")
 
             # -------------------------------------------------------HMM--------------------------------------------
 
@@ -313,7 +307,6 @@ def getis_ord_plot(self):
 
     # Iterate over all frames
     for step in range(self.n_frames):
-
         # Get the indices of the lipids in leaflet 0 and 1 and their corresponding positions
         index_dict_0, _ = self.get_leaflet_step_order_index(leaflet=0, step=step)
         index_dict_1, _ = self.get_leaflet_step_order_index(leaflet=1, step=step)
@@ -342,7 +335,7 @@ def getis_ord_plot(self):
     plt.xlim(-3, 3)
     plt.ylim(0, .9)
 
-    _ = plt.xlabel("$G^*_i$", fontsize=18)
+    plt.xlabel("$G^*_i$", fontsize=18)
     plt.ylabel("$p(G^*_i)$", fontsize=18)
     plt.tick_params(labelsize=11)
 
@@ -368,24 +361,23 @@ def clustering_plot(self):
 
         # Clustering
         core_lipids = algorithms.assign_core_lipids(weight_matrix_f=self.results["upper_weight_all"][i],
-                                              g_star_i_f=self.results['Getis_Ord'][0]['g_star_i_0'][i],
-                                              order_states_f=order_states_0,
-                                              w_ii_f=self.results["Getis_Ord"][0]["w_ii_0"][i],
-                                              z_score=self.results["z_score"][0])
+                                                    g_star_i_f=self.results['Getis_Ord'][0]['g_star_i_0'][i],
+                                                    order_states_f=order_states_0,
+                                                    w_ii_f=self.results["Getis_Ord"][0]["w_ii_0"][i],
+                                                    z_score=self.results["z_score"][0])
 
         clusters = algorithms.hierarchical_clustering(weight_matrix_f=self.results["upper_weight_all"][i],
-                                                w_ii_f=self.results["Getis_Ord"][0]["w_ii_0"][i],
-                                                core_lipids=core_lipids)
+                                                      w_ii_f=self.results["Getis_Ord"][0]["w_ii_0"][i],
+                                                      core_lipids=core_lipids)
 
         # Plot coordinates
         residue_indexes, positions = self.get_leaflet_step_order_index(leaflet=0, step=i)
 
         for resname, _ in residue_indexes.items():
-            ax[k].scatter(positions[resname][:, 0],
-                          positions[resname][:, 1], marker="s", alpha=1, s=5, label=resname)
+            ax[k].scatter(positions[resname][:, 0], positions[resname][:, 1], marker="s", alpha=1, s=5, label=resname)
 
         # Choose color scheme for clustering coloring
-        colors = plt.cm.nipy_spectral(np.linspace(0, 1.0, len(clusters.values())))
+        colors = plt.get_cmap("nipy_spectral")(np.linspace(0, 1.0, len(clusters.values())))
 
         # Goto correct frame of the trajectory
         _ = self.universe.trajectory[self.start:self.stop:self.step][i]
@@ -401,20 +393,11 @@ def clustering_plot(self):
         print(f"Number of clusters in frame {i}: {len(clusters.values())}")
         for j, val in enumerate(clusters.values()):
             idx = np.array(list(val), dtype=int)
-            ax[k].scatter(positions[idx, 0],
-                          positions[idx, 1],
-                          s=100, marker="o", color=colors[j], zorder=-10)
+            ax[k].scatter(positions[idx, 0], positions[idx, 1], s=100, marker="o", color=colors[j], zorder=-10)
         if self.tmd_protein is not None:
             label_length += 1
             proteins = np.array([np.mean(bb.positions, axis=0) for bb in self.tmd_protein["0"]])
-            ax[k].scatter(
-                proteins[:, 0],
-                proteins[:, 1],
-                s=100,
-                marker="^",
-                color="black",
-                label="TMD Protein",
-            )
+            ax[k].scatter(proteins[:, 0], proteins[:, 1], s=100, marker="^", color="black", label="TMD Protein")
         ax[k].set_xticks([])
         ax[k].set_yticks([])
         ax[k].set_aspect("equal")
@@ -426,6 +409,6 @@ def clustering_plot(self):
     ax[0].set_title(label=f"Frame {frame_list[0]}", fontsize=18)
     ax[1].set_title(label=f"Frame {frame_list[1]}", fontsize=18)
     ax[2].set_title(label=f"Frame {frame_list[2]}", fontsize=18)
-    plt.subplots_adjust(left=None, bottom=None, right=None, top=None, wspace=0, hspace=None)
+    plt.subplots_adjust(wspace=0)
     plt.savefig("d.pdf")
     plt.close()

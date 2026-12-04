@@ -143,7 +143,8 @@ class TestHelpers:
         """
         reference = helpers.leaflet_separation(leaflets)
         shifted = utils.make_universe(utils.shift_z(dz))
-        shifted_leaflets = {key: shifted.atoms[leaflet.indices] for key, leaflet in leaflets.items()}
+        shifted_leaflets = {key: shifted.atoms[leaflet.indices]  # pylint: disable=unsubscriptable-object
+                            for key, leaflet in leaflets.items()}
         assert np.isclose(helpers.leaflet_separation(shifted_leaflets), reference, atol=1e-3)
 
     # ------------------------------ CLUSTERING TASK ------------------------------------------------------------- #

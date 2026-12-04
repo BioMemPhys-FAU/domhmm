@@ -3,10 +3,12 @@ Helper functions of DomHMM: periodic centering, HMM state ordering, residue inde
 the leaflet step functions and the clustering task of one frame and leaflet. The leaflet step functions take a
 PropertyCalculation object as self and are used as its methods.
 """
+import numpy as np
 from MDAnalysis.lib.distances import minimize_vectors
 from MDAnalysis.lib.mdamath import triclinic_vectors
-import numpy as np
+
 from . import algorithms
+
 
 def pbc_center(atomgroup):
     """
@@ -20,10 +22,11 @@ def pbc_center(atomgroup):
     whole = np.vstack((pos[:1], pos[0] + np.cumsum(steps, axis=0)))
     return whole.mean(axis=0)
 
+
 def hmm_diff_checker(means, prediction_results):
     """
     Checks if prediction assignments correct with respect to means. Since HMM is unsupervised, model can assign 0 to
-     ordered domains and 1 to disordered domains. In these cases needs to be changed to vice versa.
+    ordered domains and 1 to disordered domains. In these cases needs to be changed to vice versa.
 
     Parameters
     ----------
@@ -36,13 +39,13 @@ def hmm_diff_checker(means, prediction_results):
     -------
     prediction_results : np.ndarray
         Same or flipped prediction results with respect to means table
-
     """
     diff_percents = (means[1, 0] - means[0, 0]) / means[0, 0]
     if diff_percents > 0.0:
-        # State 0 has lower APL then state 1
+        # State 0 has lower APL than state 1
         return np.abs(prediction_results - 1)
     return prediction_results
+
 
 def get_residue_idx(resids_index_map, resids):
     """
@@ -51,7 +54,7 @@ def get_residue_idx(resids_index_map, resids):
     Parameters
     ----------
     resids_index_map: dict
-        Lookup table where each residue id's index in self.membrane_unique_resids is kepts
+        Lookup table where each residue id's index in self.membrane_unique_resids is kept
     resids: numpy.ndarray
         Residue id list for indexing
 
@@ -59,7 +62,6 @@ def get_residue_idx(resids_index_map, resids):
     -------
     idx: numpy.ndarray
         Indexes in the same order with resids
-
     """
     idx = np.array([resids_index_map[resid] for resid in resids])
     return idx
@@ -109,6 +111,7 @@ def get_leaflet_step_order(self, leaflet, step):
 
     return order_states
 
+
 def get_leaflet_step_order_index(self, leaflet, step):
     """
     Receive residue's indexes and positions for a specific leaflet at any frame of the trajectory.
@@ -137,22 +140,18 @@ def get_leaflet_step_order_index(self, leaflet, step):
     positions = {}
 
     # Go to correct frame of the trajectory
-    self.universe.trajectory[self.start:self.stop:self.step][step]
+    _ = self.universe.trajectory[self.start:self.stop:self.step][step]
 
     for res in self.unique_resnames:
         indx = np.where(self.membrane.residues[leaflet_assignment_mask].resnames == res)[0]
         if len(indx) != 0:
             indexes[res] = indx
-            if res in self.heads.keys():
-                positions[res] = (
-                        self.membrane.residues[leaflet_assignment_mask].atoms & self.universe.select_atoms(
-                    f"resname {res} and name {self.heads[res]}")).positions
-            else:
-                positions[res] = (
-                        self.membrane.residues[leaflet_assignment_mask].atoms & self.universe.select_atoms(
-                    f"resname {res} and name {self.sterol_heads[res]}")).positions
+            head = self.heads[res] if res in self.heads else self.sterol_heads[res]
+            positions[res] = (self.membrane.residues[leaflet_assignment_mask].atoms
+                              & self.universe.select_atoms(f"resname {res} and name {head}")).positions
 
     return indexes, positions
+
 
 def get_leaflet_step_index_to_resid(self, leaflet, step):
     """
@@ -179,9 +178,10 @@ def get_leaflet_step_index_to_resid(self, leaflet, step):
         sys_index = np.where(self.membrane.residues.resnames == resname)[0]
         sys_index = sys_index[leaflet_assignment_mask[sys_index]]
         leaflet_index = np.where(self.membrane.residues[leaflet_assignment_mask].resnames == resname)[0]
-        for i in range(0, len(leaflet_index)):
-            result_map[leaflet_index[i]] = self.index_resid_map[sys_index[i]]
+        for i, index in enumerate(leaflet_index):
+            result_map[index] = self.index_resid_map[sys_index[i]]
     return result_map
+
 
 def z_period(atomgroup):
     """
@@ -191,6 +191,7 @@ def z_period(atomgroup):
     if box is None or not np.all(box[:3] > 0):
         return None
     return triclinic_vectors(box)[2, 2]
+
 
 def leaflet_z_center(atomgroup):
     """
@@ -213,6 +214,7 @@ def leaflet_z_center(atomgroup):
     theta = 2 * np.pi * z / lz
     angle = np.arctan2(np.sin(theta).mean(), np.cos(theta).mean())
     return (angle * lz / (2 * np.pi)) % lz
+
 
 def leaflet_separation(leaflet_selection):
     """

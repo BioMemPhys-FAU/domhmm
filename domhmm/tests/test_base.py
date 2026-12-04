@@ -2,7 +2,6 @@
 Unit and regression test for the domhmm package.
 """
 
-import numpy as np
 import pytest
 
 from ..analysis import base, helpers

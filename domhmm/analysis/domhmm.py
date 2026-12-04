@@ -1,23 +1,24 @@
 """
-PropertyCalculation --- :mod:`domhmm.analysis.PropertyCalculation`
-===========================================================
+PropertyCalculation --- :mod:`domhmm.analysis.domhmm`
+=====================================================
 
 This module contains the :class:`PropertyCalculation` class.
-
 """
-
 import logging
+
 import numpy as np
 from hmmlearn.hmm import GaussianHMM
 from joblib import Parallel, cpu_count, delayed
+from matplotlib.backends.backend_pdf import PdfPages
 from scipy.sparse import csr_array
 from sklearn import mixture
 from tqdm import tqdm
-from matplotlib.backends.backend_pdf import PdfPages
-from .base import LeafletAnalysisBase, configure_logging
+
 from . import algorithms, helpers, plots
+from .base import LeafletAnalysisBase, configure_logging
 
 log = logging.getLogger(__name__)
+
 
 class PropertyCalculation(LeafletAnalysisBase):
     """
@@ -47,7 +48,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         self.results.train = np.zeros(
             (len(self.membrane_unique_resids), self.n_frames, 1 + self.max_tail_len + len(self.sterol_heads)),
             dtype=np.float32)
-        # Initalize weight matrix storage for each leaflet.
+        # Initialize weight matrix storage for each leaflet.
         setattr(self.results, "upper_weight_all", [])
         setattr(self.results, "lower_weight_all", [])
 
@@ -137,11 +138,9 @@ class PropertyCalculation(LeafletAnalysisBase):
         boxdim = self.universe.trajectory.ts.dimensions[0:3]
         # Remove flat sterols those from coordinates and indexes for leaflets
         # Put NaN for flat lipids' APL Value
-        # upper_coor_xy = self.leaflet_selection[str(0)].positions
         upper_mask = ~np.isin(self.leaflet_selection["0"].resids, flat_sterol_ids)
         upper_coor_xy = self.leaflet_selection["0"][upper_mask].positions
         uidx = uidx[upper_mask]
-        # lower_coor_xy = self.leaflet_selection[str(1)].positions
         lower_mask = ~np.isin(self.leaflet_selection["1"].resids, flat_sterol_ids)
         lower_coor_xy = self.leaflet_selection["1"][lower_mask].positions
         lidx = lidx[lower_mask]
@@ -156,9 +155,9 @@ class PropertyCalculation(LeafletAnalysisBase):
             if tmd_lower_coor_xy.shape[1] == lower_coor_xy.shape[1]:
                 lower_coor_xy = np.append(lower_coor_xy, tmd_lower_coor_xy, axis=0)
         upper_vor, upper_apl, upper_pbc_idx = algorithms.area_per_lipid_vor(coor_xy=upper_coor_xy, boxdim=boxdim,
-                                                                      frac=self.frac)
+                                                                            frac=self.frac)
         lower_vor, lower_apl, lower_pbc_idx = algorithms.area_per_lipid_vor(coor_xy=lower_coor_xy, boxdim=boxdim,
-                                                                      frac=self.frac)
+                                                                            frac=self.frac)
         if self.tmd_protein is not None:
             # Remove TMD Protein numbers from training data
             upper_apl = np.array(upper_apl[:-len(tmd_upper_coor_xy)])
@@ -166,7 +165,6 @@ class PropertyCalculation(LeafletAnalysisBase):
         self.results.train[uidx, self.index, 0] = upper_apl
         self.results.train[lidx, self.index, 0] = lower_apl
         self.results.train[flat_sterol_idx, self.index, 0] = None
-        # TODO Local normal calculation
         # ------------------------------ Weight Matrix --------------------------------------------------------------- #
         upper_weight_matrix = algorithms.calc_weight_matrix(upper_vor, pbc_idx=upper_pbc_idx, coor_xy=upper_coor_xy)
         lower_weight_matrix = algorithms.calc_weight_matrix(lower_vor, pbc_idx=lower_pbc_idx, coor_xy=lower_coor_xy)
@@ -191,7 +189,6 @@ class PropertyCalculation(LeafletAnalysisBase):
         self._rng = np.random.default_rng(self.seed)
         self.results["seed"] = self.seed
         self.prepare_train_data()
-        # -------------------------------------------------------------
 
         # Check for user-provided HMMs
         if not any(self.trained_hmms):
@@ -222,13 +219,10 @@ class PropertyCalculation(LeafletAnalysisBase):
                 self.predict_plot()
 
         log.info("Getis-Ord Statistic calculation is starting.")
-
         self.getis_ord()
 
         # The user argument do_clustering decides if the hierarchical clustering is (not) performed
-        if not self.do_clustering:
-            pass
-        else:
+        if self.do_clustering:
             log.info("Clustering is starting.")
             if self.parallel_clustering:
                 self.result_clustering_parallel()
@@ -260,16 +254,16 @@ class PropertyCalculation(LeafletAnalysisBase):
                 leaflet_assign = self.leaflet_assignment[idx]
                 leaflet_train_residx[resname] = {0: [], 1: []}
                 leaflet_residx[resname] = {0: [], 1: []}
-                for i in range(len(leaflet_assign)):
-                    if (leaflet_assign[i] == 0).all():
+                for i, assign in enumerate(leaflet_assign):
+                    if (assign == 0).all():
                         leaflet_train_residx[resname][0].append(idx[i])
                         leaflet_residx[resname][0].append(idx[i])
-                    elif (leaflet_assign[i] == 1).all():
+                    elif (assign == 1).all():
                         leaflet_train_residx[resname][1].append(idx[i])
                         leaflet_residx[resname][1].append(idx[i])
                     else:
                         # If a residue is %80 of time belongs to a leaflet, accept it as residue of that leaflet
-                        lower_leaflet_percentage = len(np.nonzero(leaflet_assign[i] == 1)[0]) / len(leaflet_assign[i])
+                        lower_leaflet_percentage = len(np.nonzero(assign == 1)[0]) / len(assign)
                         if lower_leaflet_percentage >= 0.8:
                             leaflet_train_residx[resname][1].append(idx[i])
                         elif lower_leaflet_percentage <= 0.2:
@@ -375,7 +369,8 @@ class PropertyCalculation(LeafletAnalysisBase):
                 features = gmm_data.shape[2]
                 if res in self.sterol_heads.keys():
                     gmm_data = gmm_data[~np.isnan(gmm_data)]
-                gmm = mixture.GaussianMixture(n_components=2, **self._seeded_kwargs(gmm_kwargs)).fit(gmm_data.reshape(-1, features))
+                gmm = mixture.GaussianMixture(n_components=2, **self._seeded_kwargs(gmm_kwargs)).fit(
+                    gmm_data.reshape(-1, features))
                 self.results["GMM"][res] = gmm
                 log.info("%s Gaussian Mixture Model is trained.", res)
 
@@ -391,7 +386,6 @@ class PropertyCalculation(LeafletAnalysisBase):
                     log.warning("%s Gaussian Mixture Model is not converged.", resname)
 
     # ------------------------------ HIDDEN MARKOV MODEL ------------------------------------------------------------- #
-
     def HMM(self, hmm_kwargs):
         """
         Create Gaussian based Hidden Markov Models for each residue type
@@ -444,12 +438,10 @@ class PropertyCalculation(LeafletAnalysisBase):
             with PdfPages("GMM_plots.pdf") as gmm_pdf:
                 # Iterate over fitted Gaussian Mixture Models
                 for resname in self.results["GMM"].keys():
-
                     gmm_trained = self.results["GMM"][resname]
                     hmm_trained = self.results["HMM"][resname]
 
                     if self.asymmetric_membrane:
-
                         if gmm_trained[0] is not None and hmm_trained[0] is not None and gmm_trained[0].converged_ and \
                                 hmm_trained[0].monitor_.converged:
                             self.mixture_plot(resname=resname,
@@ -463,7 +455,6 @@ class PropertyCalculation(LeafletAnalysisBase):
                                               gmm_model=gmm_trained[1],
                                               hmm_model=hmm_trained[1], leaflet=1,
                                               pdf=gmm_pdf)
-
                     else:
                         if gmm_trained.converged_ and hmm_trained.monitor_.converged:
                             self.mixture_plot(resname=resname,
@@ -472,7 +463,6 @@ class PropertyCalculation(LeafletAnalysisBase):
                                               pdf=gmm_pdf)
 
     def fit_hmm(self, data, gmm, hmm_kwargs, n_repeats=10):
-
         """
         Fit several HMM models to the data and return the best one.
 
@@ -491,7 +481,6 @@ class PropertyCalculation(LeafletAnalysisBase):
         -------
         best_ghmm : GaussianHMM
             hmmlearn object
-
         """
         best_ghmm = None
         # Specify the length of the sequence for each lipid
@@ -504,51 +493,38 @@ class PropertyCalculation(LeafletAnalysisBase):
             dim = data.shape[1]
             lengths = None
 
-
-        # The HMM fitting is started multiple times from
-        # different starting conditions
-
+        # The HMM fitting is started multiple times from different starting conditions
         # Initialize the best score with minus infinity
         best_score = -np.inf
-
-        # Re-start the HMM fitting 10 times
-        for i in tqdm(range(n_repeats)):
-
+        # Re-start the HMM fitting n_repeats times
+        for _ in tqdm(range(n_repeats)):
             # Initialize a HMM for one lipid type
             ghmm_i = GaussianHMM(n_components=2,
                                  means_prior=gmm.means_,
                                  covars_prior=gmm.covariances_,
                                  **self._seeded_kwargs(hmm_kwargs))
-
             # Check whether an optimization of the mean vectors and the covariance matrices is requested
             # Optimization of means is not required  -> Take it from the Gaussian Mixture Model
-            if "m" not in hmm_kwargs['params']: ghmm_i.means_ = gmm.means_
+            if "m" not in hmm_kwargs['params']:
+                ghmm_i.means_ = gmm.means_
             # Optimization of covariances is not required -> Take it from the Gaussian Mixture Model
-            if "c" not in hmm_kwargs['params']: ghmm_i.covars_ = gmm.covariances_
-
+            if "c" not in hmm_kwargs['params']:
+                ghmm_i.covars_ = gmm.covariances_
             # Train the HMM based on the data for every lipid and frame
-            ghmm_i.fit(data.reshape(-1, dim),
-                       lengths=lengths)
-
-            # Obtain the log-likelihood
-            # probability of the current model
-            score_i = ghmm_i.score(data.reshape(-1, dim),
-                                   lengths=lengths)
-
+            ghmm_i.fit(data.reshape(-1, dim), lengths=lengths)
+            # Obtain the log-likelihood probability of the current model
+            score_i = ghmm_i.score(data.reshape(-1, dim), lengths=lengths)
             # Check if the quality of the result improved
             if score_i > best_score:
                 best_score = score_i
                 best_ghmm = ghmm_i
-
             # Delete the current model
             del ghmm_i
-
         return best_ghmm
 
     def predict_states(self):
         """
         Each residues prediction assignment to ordered or disordered domains.
-
         """
         if self.asymmetric_membrane:
             # Since we select stable lipids for training, we need all training data of lipids to predict order of
@@ -656,25 +632,18 @@ class PropertyCalculation(LeafletAnalysisBase):
 
     def getis_ord_stat(self, weight_matrix_all, leaflet):
         """
-            Getis-Ord Local Spatial Autocorrelation Statistics calculation based on the predicted order states
-            of each lipid and the weighting factors between neighbored lipids.
+        Getis-Ord Local Spatial Autocorrelation Statistics calculation based on the predicted order states
+        of each lipid and the weighting factors between neighbored lipids. The G*i values ("g_star_i_<leaflet>") and
+        the self-influence of the lipids ("w_ii_<leaflet>") at each time step are stored in
+        self.results["Getis_Ord"][leaflet]. The use_average_getis_ord option selects the classic or modified scheme.
 
-            Parameters
-            ----------
-            weight_matrix_all : sparse.csr_array
-                Weight matrix for all lipid in a leaflet at current time step
-            leaflet : int
-                0 = upper leaflet, 1 = lower leafet
-            use_average : bool
-                False = use 0.5 for nominator, True = use average order parameter for nominator
-
-            Returns
-            -------
-            g_star_i : list of numpy.ndarrays
-                G*i values for each lipid at each time step
-            w_ii_all : list of numpy.ndarrays
-                Self-influence of the lipids
-            """
+        Parameters
+        ----------
+        weight_matrix_all : sparse.csr_array
+            Weight matrices for all lipid in a leaflet at each time step
+        leaflet : int
+            0 = upper leaflet, 1 = lower leaflet
+        """
         # Get the number of frames
         nframes = self.n_frames
 
@@ -702,10 +671,9 @@ class PropertyCalculation(LeafletAnalysisBase):
             w_ii = np.sum(weight_matrix, axis=-1) / nneighbor  # Self-influence!
             weight_matrix[range(n), range(n)] = w_ii
 
-            g_star = algorithms.calc_getis_ord(weight_matrix = weight_matrix,
-                                         order_states = order_states,
-                                         use_average = self.use_average_getis_ord)
-
+            g_star = algorithms.calc_getis_ord(weight_matrix=weight_matrix,
+                                               order_states=order_states,
+                                               use_average=self.use_average_getis_ord)
 
             assert not np.any(nneighbor < 1), "Lipid found without a neighbor!"
 
@@ -714,7 +682,6 @@ class PropertyCalculation(LeafletAnalysisBase):
         self.results['Getis_Ord'][leaflet] = {f"g_star_i_{leaflet}": g_star_i, f"w_ii_{leaflet}": w_ii_all}
 
     def permut_getis_ord_stat(self, weight_matrix_all, leaflet):
-
         """
         Getis-Ord Local Spatial Autocorrelation Statistics calculation based on the predicted order states
         of each lipid and the weighting factors between neighbored lipids.
@@ -724,7 +691,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         weight_matrix_all : sparse.csr_array
             Weight matrices for all lipid in a leaflet at each time step
         leaflet : int
-            0 = upper leaflet, 1 = lower leafet
+            0 = upper leaflet, 1 = lower leaflet
 
         Returns
         -------
@@ -743,9 +710,8 @@ class PropertyCalculation(LeafletAnalysisBase):
 
         # Iterate over frames
         for step in tqdm(range(nframes)):
-
-            for permut in range(n_permut):
-                # Get the weightmatrix of the leaflet at the current time step
+            for _ in range(n_permut):
+                # Get the weight matrix of the leaflet at the current time step
                 weight_matrix = weight_matrix_all[step]
 
                 # Number of lipids in the leaflet
@@ -766,8 +732,8 @@ class PropertyCalculation(LeafletAnalysisBase):
                 w_ii = np.sum(weight_matrix, axis=-1) / nneighbor  # Self-influence!
                 weight_matrix[range(n), range(n)] = w_ii
                 g_star = algorithms.calc_getis_ord(weight_matrix=weight_matrix,
-                                             order_states=order_states,
-                                             use_average=self.use_average_getis_ord)
+                                                   order_states=order_states,
+                                                   use_average=self.use_average_getis_ord)
 
                 assert not np.any(nneighbor < 1), "Lipid found without a neighbor!"
 
@@ -831,21 +797,21 @@ class PropertyCalculation(LeafletAnalysisBase):
 
         # Iterate over all frames
         for i in tqdm(range(self.n_frames), total=self.n_frames):
-
             # Iterate over both leaflets
             for j, leaflet_ in enumerate(['upper', 'lower']):
                 # Get order states
                 order_states_leaf = self.get_leaflet_step_order(j, i)
 
                 core_lipids = algorithms.assign_core_lipids(weight_matrix_f=self.results[f"{leaflet_}_weight_all"][i],
-                                                      g_star_i_f=self.results['Getis_Ord'][j][f'g_star_i_{j}'][i],
-                                                      order_states_f=order_states_leaf,
-                                                      w_ii_f=self.results["Getis_Ord"][j][f"w_ii_{j}"][i],
-                                                      z_score=self.results["z_score"][j])
+                                                            g_star_i_f=self.results['Getis_Ord'][j][f'g_star_i_{j}'][i],
+                                                            order_states_f=order_states_leaf,
+                                                            w_ii_f=self.results["Getis_Ord"][j][f"w_ii_{j}"][i],
+                                                            z_score=self.results["z_score"][j])
 
-                clusters = algorithms.hierarchical_clustering(weight_matrix_f=self.results[f"{leaflet_}_weight_all"][i],
-                                                        w_ii_f=self.results["Getis_Ord"][j][f"w_ii_{j}"][i],
-                                                        core_lipids=core_lipids)
+                clusters = algorithms.hierarchical_clustering(
+                    weight_matrix_f=self.results[f"{leaflet_}_weight_all"][i],
+                    w_ii_f=self.results["Getis_Ord"][j][f"w_ii_{j}"][i],
+                    core_lipids=core_lipids)
                 frame_number = self.start + i * self.step
                 leaflet_index_resid_map = self.get_leaflet_step_index_to_resid(j, i)
                 cluster_result = []
