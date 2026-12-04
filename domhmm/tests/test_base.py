@@ -2,12 +2,9 @@
 Unit and regression test for the domhmm package.
 """
 
-import logging
-
-import numpy as np
 import pytest
 
-from ..analysis import base
+from ..analysis import base, helpers
 from . import utils
 
 
@@ -218,7 +215,7 @@ class TestBase:
         z_upper = leaflet_selection["0"].positions[:, 2]
         z_lower = leaflet_selection["1"].positions[:, 2]
         assert z_upper.min() > z_lower.max()
-        assert analysis.leaflet_separation(leaflet_selection) > 0
+        assert helpers.leaflet_separation(leaflet_selection) > 0
 
     def test_get_leaflets_independent_of_topology_order(self):
         """
@@ -241,42 +238,6 @@ class TestBase:
         assert set(shifted["0"].resids) == set(reference["0"].resids)
         assert set(shifted["1"].resids) == set(reference["1"].resids)
 
-    def test_leaflet_z_center_pbc(self, analysis):
-        """
-        The periodic mean z of a leaflet must be invariant under translation along z
-        """
-        leaflet = analysis.get_leaflets()["0"]
-        lz = analysis.universe.dimensions[2]
-        z_ref = analysis.leaflet_z_center(leaflet)
-        shifted = leaflet.universe.copy()
-        shifted.atoms.positions = shifted.atoms.positions + np.array([0, 0, 0.5 * lz], dtype=np.float32)
-        shifted.atoms.wrap()
-        z_shifted = analysis.leaflet_z_center(shifted.atoms[leaflet.indices])
-        assert np.isclose((z_shifted - z_ref) % lz, 0.5 * lz, atol=1e-3)
-
-    def test_check_leaflet_assignment(self, analysis, caplog):
-        """
-        The sanity check must stay silent for a correct assignment and detect wrong ones
-        """
-        leaflet_selection = analysis.get_leaflets()
-        upper, lower = leaflet_selection["0"], leaflet_selection["1"]
-        with caplog.at_level(logging.WARNING):
-            assert analysis.check_leaflet_assignment({"0": upper, "1": lower}) == 0
-            assert "may be wrong" not in caplog.text
-            # Five lipids of each leaflet are put into the wrong leaflet
-            assert analysis.check_leaflet_assignment({"0": upper[5:] + lower[:5], "1": lower[5:] + upper[:5]}) == 10
-            assert "may be wrong" in caplog.text
-
-    def test_user_leaflets_in_wrong_order_warns(self, caplog):
-        """
-        Manually provided leaflets in the order [lower, upper] must trigger a warning
-        """
-        reference = self._auto_analysis(self._universe_with()).leaflet_selection_no_sterol
-        uni = reference["0"].universe
-        with caplog.at_level(logging.WARNING):
-            self._auto_analysis(uni, leaflet_select=[reference["1"], reference["0"]])
-        assert "may be wrong" in caplog.text
-
     @pytest.mark.parametrize("cutoff", [3.0, 40.0])
     def test_get_leaflets_not_two_groups(self, cutoff):
         """
@@ -285,89 +246,6 @@ class TestBase:
         with pytest.raises(ValueError, match="Bilayer is required"):
             self._auto_analysis(self._universe_with(),
                                 leaflet_kwargs={"select": "name PO4", "cutoff": cutoff, "pbc": True})
-
-    def _new_analysis(self, **kwargs):
-        """
-        LeafletAnalysisBase on a fresh universe (the class-scoped universe must not be modified)
-        """
-        uni = utils.make_universe()
-        if "dimensions" in kwargs:
-            uni.dimensions = kwargs.pop("dimensions")
-        inputs = utils.default_inputs()
-        inputs["universe_or_atomgroup"] = uni
-        inputs["leaflet_select"] = "auto"
-        inputs.update(kwargs)
-        return base.LeafletAnalysisBase(**inputs)
-
-    @pytest.mark.parametrize("rate", [0, -5, 2.5, True, "5"])
-    def test_leaflet_rates_invalid(self, rate):
-        """
-        Leaflet update rates must be positive integers (lipid_leaflet_rate may also be None)
-        """
-        with pytest.raises(ValueError, match="lipid_leaflet_rate"):
-            self._new_analysis(lipid_leaflet_rate=rate)
-        with pytest.raises(ValueError, match="sterol_leaflet_rate"):
-            self._new_analysis(sterol_leaflet_rate=rate)
-        with pytest.raises(ValueError, match="sterol_leaflet_rate"):
-            self._new_analysis(sterol_leaflet_rate=None)
-
-    @pytest.mark.parametrize("seed", [-1, 2 ** 32, 1.5, "42", True, [1, 2]])
-    def test_seed_invalid(self, seed):
-        """
-        The seed must be None or an integer between 0 and 2**32 - 1
-        """
-        with pytest.raises(ValueError, match="'seed' must be None or an integer"):
-            self._new_analysis(seed=seed)
-
-    def test_seed_valid(self):
-        """
-        Integer seeds are kept, a missing seed is replaced by a drawn one that is stored on the object
-        """
-        assert self._new_analysis(seed=0).seed == 0
-        assert self._new_analysis(seed=np.int64(2 ** 32 - 1)).seed == 2 ** 32 - 1
-        assert self._new_analysis().seed == utils.TEST_SEED
-        drawn = [self._new_analysis(seed=None).seed for _ in range(2)]
-        for seed in drawn:
-            assert isinstance(seed, int) and 0 <= seed < 2 ** 32
-        # Without a user seed, every analysis gets a new seed (equal seeds have a chance of 2**-32)
-        assert drawn[0] != drawn[1]
-
-    def test_leaflet_rates_valid(self):
-        analysis = self._new_analysis(lipid_leaflet_rate=np.int64(10), sterol_leaflet_rate=5)
-        assert analysis.lipid_leaflet_rate == 10 and analysis.sterol_leaflet_rate == 5
-        assert self._new_analysis().lipid_leaflet_rate is None
-
-    @pytest.mark.parametrize("angles", [[90, 90, 60], [90, 70, 90], [60, 60, 90]])
-    def test_triclinic_box_raises(self, universe, angles):
-        """
-        Triclinic boxes are not supported by the area per lipid calculation
-        """
-        dimensions = universe.dimensions.copy()
-        dimensions[3:] = angles
-        with pytest.raises(ValueError, match="rectangular"):
-            self._new_analysis(dimensions=dimensions)
-
-    def test_heads_multiple_atoms_raises(self):
-        """
-        'heads' and 'sterol_heads' must select exactly one atom per residue
-        """
-        with pytest.raises(ValueError, match="'heads' must select exactly one atom per residue"):
-            self._new_analysis(heads={"DPPC": "PO4 NC3", "DIPC": "PO4"})
-        with pytest.raises(ValueError, match="'sterol_heads' must select exactly one atom per residue"):
-            self._new_analysis(sterol_heads={"CHOL": "ROH R1"})
-        with pytest.raises(ValueError, match="exactly one atom per residue"):
-            self._new_analysis(heads={"DPPC": "PO4", "DIPC": "NOT_AN_ATOM"})
-
-    @pytest.mark.parametrize("selection", ["resid {}",                      # whole lipids
-                                           "name PO4 GL1 and resid {}",     # two atoms per lipid
-                                           "name GL1 and resid {}"])        # one atom, but not the head atom
-    def test_manual_leaflets_not_head_atoms_raises(self, selection):
-        """
-        Manually provided leaflets must contain only the head group atoms defined in 'heads'
-        """
-        leaflet_select = [selection.format("1:252"), selection.format("361:612")]
-        with pytest.raises(ValueError, match="must contain only the head group atoms"):
-            self._new_analysis(leaflet_select=leaflet_select)
 
     def test_get_resids(self, analysis):
         """

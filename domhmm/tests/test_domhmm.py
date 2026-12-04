@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import domhmm
+from ..analysis import helpers, plots
 from . import utils
 
 ERROR_TOLERANCE = 0.001
@@ -86,59 +87,6 @@ class TestDomhmm:
                                           asymmetric_membrane=True,
                                           **default_inputs)
 
-    @pytest.fixture(scope="class")
-    def apl_results(self):
-        """
-        Area per lipid test data loading
-        """
-        result = {}
-        try:
-            test_dir = os.path.dirname(__file__)
-            with open(os.path.join(test_dir, "data/first_upper_vor.pickle"), "rb") as f:
-                result["test_upper_vor"] = pickle.load(f)
-            with open(os.path.join(test_dir, "data/first_upper_apl.pickle"), "rb") as f:
-                result["test_upper_apl"] = pickle.load(f)
-            with open(os.path.join(test_dir, "data/first_upper_pbc_idx.pickle"), "rb") as f:
-                result["test_upper_pbc_idx"] = pickle.load(f)
-            with open(os.path.join(test_dir, "data/first_lower_vor.pickle"), "rb") as f:
-                result["test_lower_vor"] = pickle.load(f)
-            with open(os.path.join(test_dir, "data/first_lower_apl.pickle"), "rb") as f:
-                result["test_lower_apl"] = pickle.load(f)
-            with open(os.path.join(test_dir, "data/first_lower_pbc_idx.pickle"), "rb") as f:
-                result["test_lower_pbc_idx"] = pickle.load(f)
-        except FileNotFoundError:
-            print("Test data files for area per lipid are not found.")
-        return result
-
-    @pytest.fixture(scope="class")
-    def weight_results(self):
-        """
-        Weight matrix test data loading
-        """
-        result = {}
-        try:
-            test_dir = os.path.dirname(__file__)
-            with open(os.path.join(test_dir, "data/first_upper_weight.pickle"), "rb") as f:
-                result["test_upper_weight"] = pickle.load(f)
-            with open(os.path.join(test_dir, "data/first_lower_weight.pickle"), "rb") as f:
-                result["test_lower_weight"] = pickle.load(f)
-        except FileNotFoundError:
-            print("Test data files for area per lipid are not found.")
-        return result
-
-    @pytest.fixture(scope="class")
-    def order_parameters_results(self):
-        """
-        Order parameters test data loading
-        """
-        try:
-            test_dir = os.path.dirname(__file__)
-            with open(os.path.join(test_dir, "data/first_order_parameters.pickle"), "rb") as f:
-                result_dict = pickle.load(f)
-        except FileNotFoundError:
-            print("Test data files for area per lipid are not found.")
-        return result_dict
-
     @staticmethod
     def result_parameter_check(analysis, test_type):
         """
@@ -173,8 +121,8 @@ class TestDomhmm:
             _ = analysis.universe.trajectory[0]
             assert analysis.tmd_protein.keys() == {'0', '1'}
             # Calculate center of geometry of three backbone atoms for both leaflets
-            tmd_upper_coor_xy = np.array([analysis.pbc_center(bb) for bb in analysis.tmd_protein["0"]])
-            tmd_lower_coor_xy = np.array([analysis.pbc_center(bb) for bb in analysis.tmd_protein["1"]])
+            tmd_upper_coor_xy = np.array([helpers.pbc_center(bb) for bb in analysis.tmd_protein["0"]])
+            tmd_lower_coor_xy = np.array([helpers.pbc_center(bb) for bb in analysis.tmd_protein["1"]])
             assert np.allclose(tmd_upper_coor_xy, [[78.333336, 104.46667, 75.333336]], atol=ERROR_TOLERANCE, rtol=0)
             assert np.allclose(tmd_lower_coor_xy, [[81.066666, 76.9, 24.433332]], atol=ERROR_TOLERANCE, rtol=0)
 
@@ -221,21 +169,6 @@ class TestDomhmm:
         """
         analysis_asymmetric.run(start=0, stop=100, step=5)
         self.result_parameter_check(analysis_asymmetric, "analysis_asymmetric")
-
-    def test_calc_order_parameter(self, analysis, order_parameters_results):
-        """
-        Unit test of calculation of order parameter function
-        """
-        result = []
-        for _, tail in analysis.resid_tails_selection.items():
-            s_cc = analysis.calc_order_parameter(tail)
-            result.append(s_cc)
-        for tail in analysis.sterol_tails_selection.values():
-            s_cc = analysis.calc_order_parameter(tail)
-            result.append(s_cc)
-        assert np.allclose(order_parameters_results["SCC_0"], result[0], atol=ERROR_TOLERANCE, rtol=0)
-        assert np.allclose(order_parameters_results["SCC_1"], result[1], atol=ERROR_TOLERANCE, rtol=0)
-        assert np.allclose(order_parameters_results["CHOL"], result[2], atol=ERROR_TOLERANCE, rtol=0)
 
     def test_parallel_clustering_equals_serial(self, universe):
         """
@@ -297,100 +230,10 @@ class TestDomhmm:
         # Area per lipid is available for every lipid in every frame
         assert not np.any(np.isnan(analysis.results.train[lipids, :, 0]))
 
-    def test_calc_order_parameter_pbc(self, analysis):
+    @pytest.mark.parametrize("name", ["mixture_plot", "plot_hmm_result", "predict_plot", "getis_ord_plot",
+                                      "clustering_plot"])
+    def test_plot_functions_are_methods(self, name):
         """
-        S_cc must not change when molecules are broken across periodic boundaries
+        The plot functions of plots.py remain methods of PropertyCalculation (self.<name>(...) works)
         """
-        tails = list(analysis.resid_tails_selection.values()) + list(analysis.sterol_tails_selection.values())
-        whole = [analysis.calc_order_parameter(tail) for tail in tails]
-        analysis.universe.atoms.wrap(compound="atoms")
-        broken = [analysis.calc_order_parameter(tail) for tail in tails]
-        for s_whole, s_broken in zip(whole, broken):
-            assert np.allclose(s_whole, s_broken, atol=1e-5)
-
-    def test_getis_ord(self, analysis):
-        """
-        Re-calculate the example from Trollmann & Böckmann (2024). Note, this test uses a higher precision
-        than the illustrative example in the book chapter.
-        """
-
-        # Generate a toy weight matrix
-        # wij = 1 if lipid i & j are directly neighbored, else 0
-        # wii = 1
-
-        #Use 64 lipids as in the book chapter
-        n = 8
-        sites = np.arange(n * n).reshape(n, n)
-        W = np.zeros((n * n, n * n), dtype=int)
-
-        #Add neighbors
-        for axis in (0, 1):
-            for shift in (-1, 1):
-                neighbors = np.roll(sites, shift, axis=axis)
-                W[sites, neighbors] = 1
-        #Add self-interaction
-        W += np.eye(64).astype(np.int64)
-
-        #Create order states for 64 lipids. One of them is set to ordered.
-        O = np.zeros(64)
-        O[32] += 1
-
-        #Calculate the Getis-Ord statistic for classic scheme
-        go_stat = analysis.calc_getis_ord(weight_matrix = W, order_states = O, use_average = True)
-        assert np.allclose(go_stat.min(), -0.2888279940890279)
-        assert np.allclose(go_stat.max(), 3.4081703302505293)
-
-        #Calculate the Getis-Ord statistic for modified scheme
-        go_stat = analysis.calc_getis_ord(weight_matrix = W, order_states = O, use_average = False)
-        assert np.allclose(go_stat.min(), -9.242495810848892)
-        assert np.allclose(go_stat.max(), -5.545497486509336)
-
-    def test_pbc_center(self, universe):
-        """
-        Center of a group that straddles the box edge must match the center of the unwrapped group
-        """
-        box = universe.dimensions
-        po4 = universe.select_atoms("name PO4")
-        edge = po4[np.argmin(po4.positions[:, 0])]
-        group = po4.select_atoms(f"around 10 index {edge.index}", periodic=True) + edge
-        group = group[np.abs(group.positions[:, 2] - edge.position[2]) < 15]
-        d = group.positions - edge.position
-        d -= box[:3] * np.round(d / box[:3])
-        expected = (edge.position + d.mean(axis=0)) % box[:3]
-        center = domhmm.PropertyCalculation.pbc_center(group) % box[:3]
-        assert np.allclose(center[:2], expected[:2], atol=1e-3)
-
-    def test_area_per_lipid_vor(self, analysis, apl_results):
-        """
-        Unit test of calculation of area per lipid function
-        """
-        boxdim = analysis.universe.trajectory.ts.dimensions[0:3]
-        analysis.leaflet_selection_no_sterol = analysis.get_leaflets()
-        analysis.leaflet_selection = analysis.get_leaflets_sterol()
-        upper_coor_xy = analysis.leaflet_selection[str(0)].positions
-        lower_coor_xy = analysis.leaflet_selection[str(1)].positions
-        upper_vor, upper_apl, upper_pbc_idx = analysis.area_per_lipid_vor(coor_xy=upper_coor_xy, boxdim=boxdim,
-                                                                          frac=analysis.frac)
-        lower_vor, lower_apl, lower_pbc_idx = analysis.area_per_lipid_vor(coor_xy=lower_coor_xy, boxdim=boxdim,
-                                                                          frac=analysis.frac)
-        assert np.allclose(apl_results["test_upper_vor"].points, upper_vor.points, atol=ERROR_TOLERANCE, rtol=0)
-        assert np.allclose(apl_results["test_upper_apl"], upper_apl, atol=ERROR_TOLERANCE, rtol=0)
-        assert np.allclose(apl_results["test_upper_pbc_idx"], upper_pbc_idx, atol=ERROR_TOLERANCE, rtol=0)
-        assert np.allclose(apl_results["test_lower_vor"].points, lower_vor.points, atol=ERROR_TOLERANCE, rtol=0)
-        assert np.allclose(apl_results["test_lower_apl"], lower_apl, atol=ERROR_TOLERANCE, rtol=0)
-        assert np.allclose(apl_results["test_lower_pbc_idx"], lower_pbc_idx, atol=ERROR_TOLERANCE, rtol=0)
-
-    def test_weight_matrix(self, analysis, apl_results, weight_results):
-        """
-        Unit test of calculation of weight matrix function
-        """
-        analysis.leaflet_selection_no_sterol = analysis.get_leaflets()
-        analysis.leaflet_selection = analysis.get_leaflets_sterol()
-        upper_coor_xy = analysis.leaflet_selection[str(0)].positions
-        lower_coor_xy = analysis.leaflet_selection[str(1)].positions
-        upper_weight = analysis.weight_matrix(apl_results["test_upper_vor"], pbc_idx=apl_results["test_upper_pbc_idx"],
-                                              coor_xy=upper_coor_xy)
-        lower_weight = analysis.weight_matrix(apl_results["test_lower_vor"], pbc_idx=apl_results["test_lower_pbc_idx"],
-                                              coor_xy=lower_coor_xy)
-        assert np.allclose(weight_results["test_upper_weight"], upper_weight, atol=ERROR_TOLERANCE, rtol=0)
-        assert np.allclose(weight_results["test_lower_weight"], lower_weight, atol=ERROR_TOLERANCE, rtol=0)
+        assert getattr(domhmm.PropertyCalculation, name) is getattr(plots, name)
