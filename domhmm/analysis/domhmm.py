@@ -1415,22 +1415,9 @@ class PropertyCalculation(LeafletAnalysisBase):
                 # Parameters for the Getis-Ord statistic
                 w_ii = np.sum(weight_matrix, axis=-1) / nneighbor  # Self-influence!
                 weight_matrix[range(n), range(n)] = w_ii
-                w_star_i = np.sum(weight_matrix, axis=-1)  # + w_ii
-                s_star_1i = np.sum(weight_matrix ** 2, axis=-1)  # + w_ii**2
-
-                # Empirical standard deviation over all order states in the leaflet
-                s = np.std(order_states, ddof=1)
-
-                # Employ matrix-vector multiplication
-                so = weight_matrix @ order_states
-
-                # Calculate the nominator for G*i
-                nom = so - w_star_i * 0.5
-
-                # Calculate the denominator for G*i
-                denom = s * np.sqrt((n * s_star_1i - w_star_i ** 2) / (n - 1))
-
-                g_star = nom / denom
+                g_star = self.calc_getis_ord(weight_matrix=weight_matrix,
+                                             order_states=order_states,
+                                             use_average=self.use_average_getis_ord)
 
                 assert not np.any(nneighbor < 1), "Lipid found without a neighbor!"
 
