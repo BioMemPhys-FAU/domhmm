@@ -789,36 +789,6 @@ class PropertyCalculation(LeafletAnalysisBase):
         return result
 
     # ------------------------------ HIERARCHICAL CLUSTERING --------------------------------------------------------- #
-    @staticmethod
-    def _process_frame_leaflet(args):
-        """
-        Helper function to run clustering for a single (frame, leaflet) pair.
-        """
-        i, j, frame_data = args  # frame index and leaflet index
-
-        core_lipids = algorithms.assign_core_lipids(
-            weight_matrix_f=frame_data["weight_matrix_f"],
-            g_star_i_f=frame_data["g_star_i_f"],
-            order_states_f=frame_data["order_states_f"],
-            w_ii_f=frame_data["w_ii_f"],
-            z_score=frame_data["z_score"],
-        )
-
-        clusters = algorithms.hierarchical_clustering(
-            weight_matrix_f=frame_data["weight_matrix_f"],
-            w_ii_f=frame_data["w_ii_f"],
-            core_lipids=core_lipids
-        )
-
-        frame_number = frame_data["frame_number"]
-        leaflet_index_resid_map = frame_data["leaflet_index_resid_map"]
-        cluster_result = [
-            [leaflet_index_resid_map[leaflet_index] for leaflet_index in cluster]
-            for cluster in clusters.values()
-        ]
-
-        return (j, frame_number, cluster_result)
-
     def result_clustering_parallel(self):
         """
         Runs hierarchical clustering for each frame and saves result (parallelized).
@@ -848,7 +818,7 @@ class PropertyCalculation(LeafletAnalysisBase):
         log.info("%d CPU cores will be used for hierarchical clustering", n_jobs)
         # The generator returns the results in the order of the tasks, while tqdm shows the progress
         parallel = Parallel(n_jobs=n_jobs, backend="loky", return_as="generator")
-        results = list(tqdm(parallel(delayed(self._process_frame_leaflet)(task) for task in tasks), total=len(tasks)))
+        results = list(tqdm(parallel(delayed(helpers.process_frame_leaflet)(task) for task in tasks), total=len(tasks)))
 
         for j, frame_number, cluster_result in results:
             self.results["Clustering"][str(j)][frame_number] = cluster_result

@@ -1,9 +1,12 @@
 """
-Helper functions of DomHMM: periodic centering, HMM state ordering, residue index lookup and the leaflet step
-functions. The leaflet step functions take a PropertyCalculation object as self and are used as its methods.
+Helper functions of DomHMM: periodic centering, HMM state ordering, residue index lookup, leaflet geometry along z,
+the leaflet step functions and the clustering task of one frame and leaflet. The leaflet step functions take a
+PropertyCalculation object as self and are used as its methods.
 """
 from MDAnalysis.lib.distances import minimize_vectors
+from MDAnalysis.lib.mdamath import triclinic_vectors
 import numpy as np
+from . import algorithms
 
 def pbc_center(atomgroup):
     """
@@ -179,3 +182,99 @@ def get_leaflet_step_index_to_resid(self, leaflet, step):
         for i in range(0, len(leaflet_index)):
             result_map[leaflet_index[i]] = self.index_resid_map[sys_index[i]]
     return result_map
+
+def z_period(atomgroup):
+    """
+    Periodicity of the box along z (z-component of the third box vector), or None if no box is defined.
+    """
+    box = atomgroup.dimensions
+    if box is None or not np.all(box[:3] > 0):
+        return None
+    return triclinic_vectors(box)[2, 2]
+
+def leaflet_z_center(atomgroup):
+    """
+    Mean z-position of an AtomGroup that is robust against periodic boundary conditions (circular mean).
+
+    Parameters
+    ----------
+    atomgroup : AtomGroup
+        Head group atoms of one leaflet
+
+    Returns
+    -------
+    z_center : float
+        Mean z-position, mapped into [0, Lz)
+    """
+    z = atomgroup.positions[:, 2].astype(np.float64)
+    lz = z_period(atomgroup)
+    if lz is None:
+        return z.mean()
+    theta = 2 * np.pi * z / lz
+    angle = np.arctan2(np.sin(theta).mean(), np.cos(theta).mean())
+    return (angle * lz / (2 * np.pi)) % lz
+
+def leaflet_separation(leaflet_selection):
+    """
+    Signed z-distance between leaflet "0" and leaflet "1" (minimum image convention).
+    Positive values mean that leaflet "0" is the upper leaflet. Valid as long as the distance between the
+    leaflets is smaller than half the box length in z, which holds for any solvated bilayer.
+
+    Parameters
+    ----------
+    leaflet_selection : dict
+        Dictionary with AtomGroups of both leaflets with keys "0" and "1"
+
+    Returns
+    -------
+    dz : float
+        z_center("0") - z_center("1")
+    """
+    dz = leaflet_z_center(leaflet_selection["0"]) - leaflet_z_center(leaflet_selection["1"])
+    lz = z_period(leaflet_selection["0"])
+    if lz is not None:
+        dz -= lz * np.round(dz / lz)
+    return dz
+
+
+def process_frame_leaflet(args):
+    """
+    Helper function to run clustering for a single (frame, leaflet) pair. It is a module-level function, so that
+    joblib can send it to the worker processes of the parallel clustering.
+
+    Parameters
+    ----------
+    args : tuple
+        Frame index, leaflet index and a dictionary with the clustering inputs of this frame and leaflet
+        ("weight_matrix_f", "g_star_i_f", "order_states_f", "w_ii_f", "z_score", "leaflet_index_resid_map",
+        "frame_number")
+
+    Returns
+    -------
+    result : tuple
+        Leaflet index, frame number and the clusters as lists of residue ids
+    """
+    _, j, frame_data = args  # frame index (unused) and leaflet index
+
+    core_lipids = algorithms.assign_core_lipids(
+        weight_matrix_f=frame_data["weight_matrix_f"],
+        g_star_i_f=frame_data["g_star_i_f"],
+        order_states_f=frame_data["order_states_f"],
+        w_ii_f=frame_data["w_ii_f"],
+        z_score=frame_data["z_score"],
+    )
+
+    clusters = algorithms.hierarchical_clustering(
+        weight_matrix_f=frame_data["weight_matrix_f"],
+        w_ii_f=frame_data["w_ii_f"],
+        core_lipids=core_lipids
+    )
+
+    frame_number = frame_data["frame_number"]
+    leaflet_index_resid_map = frame_data["leaflet_index_resid_map"]
+    cluster_result = [
+        [leaflet_index_resid_map[leaflet_index] for leaflet_index in cluster]
+        for cluster in clusters.values()
+    ]
+
+    return (j, frame_number, cluster_result)
