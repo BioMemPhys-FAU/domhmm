@@ -499,17 +499,20 @@ class PropertyCalculation(LeafletAnalysisBase):
         # Re-start the HMM fitting n_repeats times
         for _ in tqdm(range(n_repeats)):
             # Initialize a HMM for one lipid type
+            # Any additional parameters, except the number of components, is free to choose by the user
+
+            # Overview about different combinations and their relevant changes
+            # init_params = "stmc" params = "stmc" -> Overrides mean/covariance initialization from the GMM, and updates them during the HMM training.
+            # init_params = "st" params = "stmc" -> Use the mean/covariance initialization from the GMM, and update them during the HMM training.
+            # init_params = "st", params = "st" -> Use the mean/covariance initialization from the GMM as provided below, and do not update them during HMM training. 
+            # init_params = "stmc", params = "st" -> Overrides mean/covariance initialization from the GMM, and do not update them during HMM training.
             ghmm_i = GaussianHMM(n_components=2,
-                                 means_prior=gmm.means_,
-                                 covars_prior=gmm.covariances_,
                                  **self._seeded_kwargs(hmm_kwargs))
-            # Check whether an optimization of the mean vectors and the covariance matrices is requested
-            # Optimization of means is not required  -> Take it from the Gaussian Mixture Model
-            if "m" not in hmm_kwargs['params']:
-                ghmm_i.means_ = gmm.means_
-            # Optimization of covariances is not required -> Take it from the Gaussian Mixture Model
-            if "c" not in hmm_kwargs['params']:
-                ghmm_i.covars_ = gmm.covariances_
+
+            #As written in the paper, the mean and covariance matrix is taken from the Gaussian Mixture Model
+            ghmm_i.means_ = gmm.means_
+            ghmm_i.covars_ = gmm.covariances_
+            
             # Train the HMM based on the data for every lipid and frame
             ghmm_i.fit(data.reshape(-1, dim), lengths=lengths)
             # Obtain the log-likelihood probability of the current model
