@@ -8,6 +8,7 @@ import logging
 
 import numpy as np
 from hmmlearn.hmm import GaussianHMM
+from hmmlearn.utils import fill_covars
 from joblib import Parallel, cpu_count, delayed
 from matplotlib.backends.backend_pdf import PdfPages
 from scipy.sparse import csr_array
@@ -497,6 +498,8 @@ class PropertyCalculation(LeafletAnalysisBase):
             dim = data.shape[1]
             lengths = None
 
+        X = data.reshape(-1, dim)
+
         # The HMM fitting is started multiple times from different starting conditions
         # Initialize the best score with minus infinity
         best_score = -np.inf
@@ -512,24 +515,39 @@ class PropertyCalculation(LeafletAnalysisBase):
             # init_params = "stmc", params = "st" -> Overrides mean/covariance initialization from the GMM, and do not update them during HMM training.
             ghmm_i = GaussianHMM(n_components=2, **self._seeded_kwargs(hmm_kwargs))
 
-            #Ensure that GMM and GHMM use the same type of covariance
-            assert gmm.covariance_type == ghmm_i.covariance_type, (f"Covariance type mismatch: GMM={gmm.covariance_type!r}, " f"GHMM={ghmm_i.covariance_type!r}")
-
-            #As written in the paper, the mean and covariance matrix is taken from the Gaussian Mixture Model
-            ghmm_i.means_ = gmm.means_
-            ghmm_i.covars_ = gmm.covariances_
+            # Inside the restart loop, after constructing ghmm_i:
+            use_gmm_means = "m" not in ghmm_i.init_params
+            use_gmm_covars = "c" not in ghmm_i.init_params
             
-            # Train the HMM based on the data for every lipid and frame
-            ghmm_i.fit(data.reshape(-1, dim), lengths=lengths)
+            if use_gmm_means:
+                ghmm_i.means_ = gmm.means_.copy()
+            
+            if use_gmm_covars:
+                if gmm.covariance_type != ghmm_i.covariance_type:
+                    raise ValueError(
+                        f"Covariance type mismatch: GMM={gmm.covariance_type!r}, "
+                        f"GHMM={ghmm_i.covariance_type!r}"
+                    )
+                ghmm_i.covars_ = gmm.covariances_.copy()
+            
+            ghmm_i.fit(X, lengths=lengths)
 
-            if ( ghmm_i.covariance_type == "full" and "c" not in ghmm_i.init_params and "c" not in ghmm_i.params ):
-                np.testing.assert_array_equal(ghmm_i.covars_, gmm.covariances_)
+            # Check if the covariance matrix changed although no update was requested
+            if use_gmm_covars and "c" not in ghmm_i.params:
 
-            if "m" not in ghmm_i.init_params and "m" not in ghmm_i.params:
+                # Expand the covariance matrix from the GMM before compare it to the covariance from the GHMM
+                n_states, n_features = gmm.means_.shape
+                expected = fill_covars(
+                    gmm.covariances_, gmm.covariance_type, n_states, n_features
+                )
+                np.testing.assert_array_equal(ghmm_i.covars_, expected)
+
+            # Check if the mean vector changed although no update was requested
+            if use_gmm_means and "m" not in ghmm_i.params:
                 np.testing.assert_array_equal(ghmm_i.means_, gmm.means_)
-   
+
             # Obtain the log-likelihood probability of the current model
-            score_i = ghmm_i.score(data.reshape(-1, dim), lengths=lengths)
+            score_i = ghmm_i.score(X, lengths=lengths)
             # Check if the quality of the result improved
             if score_i > best_score:
                 best_score = score_i
