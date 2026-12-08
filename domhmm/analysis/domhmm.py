@@ -16,6 +16,7 @@ from tqdm import tqdm
 
 from . import algorithms, helpers, plots
 from .base import LeafletAnalysisBase, configure_logging
+from .result import DomHMMResult
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,19 @@ class PropertyCalculation(LeafletAnalysisBase):
 
         # Initialized leaflet assignment array for each frame
         self.leaflet_assignment = np.zeros((len(self.membrane_unique_resids), self.n_frames), dtype=np.int32)
+
+        # Head group positions, box dimensions and centers of the transmembrane domains of every analysed frame. They
+        # are part of the DomHMMResult (see get_result), which does not need the universe for the post-analysis.
+        head_atoms = self.all_heads[np.isin(self.all_heads.resids, self.membrane_unique_resids)]
+        self._head_atoms = head_atoms
+        self._head_idx = helpers.get_residue_idx(self.resids_index_map, head_atoms.resids)
+        self.head_positions = np.full((len(self.membrane_unique_resids), self.n_frames, 3), np.nan, dtype=np.float32)
+        self.box_dimensions = np.zeros((self.n_frames, 6), dtype=np.float32)
+        if self.tmd_protein is not None:
+            n_proteins = max(len(self.tmd_protein["0"]), len(self.tmd_protein["1"]))
+            self.protein_positions = np.full((self.n_frames, n_proteins, 2, 3), np.nan, dtype=np.float32)
+        else:
+            self.protein_positions = None
 
     def order_parameter(self):
         """
@@ -129,6 +143,10 @@ class PropertyCalculation(LeafletAnalysisBase):
         uidx = helpers.get_residue_idx(self.resids_index_map, self.leaflet_selection["0"].resids)
         lidx = helpers.get_residue_idx(self.resids_index_map, self.leaflet_selection["1"].resids)
 
+        # Store head group positions and box dimensions of this frame
+        self.head_positions[self._head_idx, self.index] = self._head_atoms.positions
+        self.box_dimensions[self.index] = self.universe.trajectory.ts.dimensions
+
         # ------------------------------ Order parameter ------------------------------------------------------------- #
         flat_sterol_idx = self.order_parameter()
         flat_sterol_ids = [self.index_resid_map[idx] for idx in flat_sterol_idx]
@@ -151,6 +169,9 @@ class PropertyCalculation(LeafletAnalysisBase):
             if tmd_upper_coor_xy.shape[1] == upper_coor_xy.shape[1]:
                 upper_coor_xy = np.append(upper_coor_xy, tmd_upper_coor_xy, axis=0)
             tmd_lower_coor_xy = np.array([helpers.pbc_center(bb) for bb in self.tmd_protein["1"]])
+            # Store the centers of the transmembrane domains of this frame
+            self.protein_positions[self.index, :len(tmd_upper_coor_xy), 0] = tmd_upper_coor_xy.reshape(-1, 3)
+            self.protein_positions[self.index, :len(tmd_lower_coor_xy), 1] = tmd_lower_coor_xy.reshape(-1, 3)
             # Check if dimension of coordinates is same in both array
             if tmd_lower_coor_xy.shape[1] == lower_coor_xy.shape[1]:
                 lower_coor_xy = np.append(lower_coor_xy, tmd_lower_coor_xy, axis=0)
@@ -233,6 +254,23 @@ class PropertyCalculation(LeafletAnalysisBase):
                 self.clustering_plot()
 
         print("It's done! DomHMM finished successfully. Have a nice day and enjoy your data! :-)")
+
+    def get_result(self):
+        """
+        Final results of the analysis as a :class:`~domhmm.DomHMMResult`.
+
+        The result contains all lipid-resolved data (leaflets, order states, domains, area per lipid, order
+        parameters, Getis-Ord statistic, head group positions) as arrays indexed by lipid and frame, together with the
+        weight matrices and the trained models. It does not reference the MDAnalysis universe, so it can be saved
+        with :meth:`DomHMMResult.save() <domhmm.DomHMMResult.save>`, loaded anywhere, and analysed with
+        :class:`~domhmm.DomainAnalysis`.
+
+        Returns
+        -------
+        result : DomHMMResult
+            Final results of the analysis
+        """
+        return DomHMMResult.from_analysis(self)
 
     def prepare_train_data(self):
         """
