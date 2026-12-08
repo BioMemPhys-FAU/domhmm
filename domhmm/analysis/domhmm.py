@@ -486,9 +486,13 @@ class PropertyCalculation(LeafletAnalysisBase):
         # Specify the length of the sequence for each lipid
         # Adapt lengths for removed flat sterols implementation
         if len(data.shape) == 3:
-            n_lipids = data.shape[0]
-            dim = data.shape[2]
-            lengths = np.repeat(self.n_frames, n_lipids)
+
+            n_lipids, n_frames, dim = data.shape
+            lengths = np.full(n_lipids, n_frames, dtype=int)
+
+            # Ensures that there is for each lipid the number of frames specified
+            assert np.all( lengths == n_frames)
+            
         else:
             dim = data.shape[1]
             lengths = None
@@ -506,8 +510,10 @@ class PropertyCalculation(LeafletAnalysisBase):
             # init_params = "st" params = "stmc" -> Use the mean/covariance initialization from the GMM, and update them during the HMM training.
             # init_params = "st", params = "st" -> Use the mean/covariance initialization from the GMM as provided below, and do not update them during HMM training. 
             # init_params = "stmc", params = "st" -> Overrides mean/covariance initialization from the GMM, and do not update them during HMM training.
-            ghmm_i = GaussianHMM(n_components=2,
-                                 **self._seeded_kwargs(hmm_kwargs))
+            ghmm_i = GaussianHMM(n_components=2, **self._seeded_kwargs(hmm_kwargs))
+
+            #Ensure that GMM and GHMM use the same type of covariance
+            assert gmm.covariance_type == ghmm_i.covariance_type, (f"Covariance type mismatch: GMM={gmm.covariance_type!r}, " f"GHMM={ghmm_i.covariance_type!r}")
 
             #As written in the paper, the mean and covariance matrix is taken from the Gaussian Mixture Model
             ghmm_i.means_ = gmm.means_
@@ -515,6 +521,13 @@ class PropertyCalculation(LeafletAnalysisBase):
             
             # Train the HMM based on the data for every lipid and frame
             ghmm_i.fit(data.reshape(-1, dim), lengths=lengths)
+
+            if ( ghmm_i.covariance_type == "full" and "c" not in ghmm_i.init_params and "c" not in ghmm_i.params ):
+                np.testing.assert_array_equal(ghmm_i.covars_, gmm.covariances_)
+
+            if "m" not in ghmm_i.init_params and "m" not in ghmm_i.params:
+                np.testing.assert_array_equal(ghmm_i.means_, gmm.means_)
+   
             # Obtain the log-likelihood probability of the current model
             score_i = ghmm_i.score(data.reshape(-1, dim), lengths=lengths)
             # Check if the quality of the result improved
