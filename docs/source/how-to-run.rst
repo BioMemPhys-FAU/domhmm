@@ -264,6 +264,26 @@ The fraction of box length in x and y outside the unit cell is considered for ar
 
 Probability value that is used for z-score calculation. It is a determination percentage for domain identification with the Getis-Ord statistic. In default, it is set to 0.05 or %5.
 
+* ``use_average_getis_ord``
+
+    Reference used to center the local Getis–Ord statistic (G_i*).
+    Order states are encoded as 0 (disordered) and 1 (ordered).
+
+    * If True, use the fraction of ordered lipids in the current leaflet
+      and frame. A positive score indicates that the weighted local
+      fraction of ordered lipids exceeds the leaflet average.
+    * If False, use a fixed reference of 0.5, as proposed by Trollmann
+      & Böckmann (2024). A positive score indicates that ordered lipids
+      account for more than half of the neighborhood weight, including
+      the focal lipid.
+
+    DomHMM uses the same reference for the observed and shuffled order
+    states. Core-lipid assignment uses permutation-derived thresholds,
+    so a positive score alone does not identify a core lipid. Compare
+    both settings to assess how sensitive the identified domains are
+    to the choice of reference.
+
+
 
 * ``tmd_protein_list``
 
