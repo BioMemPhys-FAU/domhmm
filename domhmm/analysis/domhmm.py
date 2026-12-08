@@ -483,6 +483,10 @@ class PropertyCalculation(LeafletAnalysisBase):
         best_ghmm : GaussianHMM
             hmmlearn object
         """
+
+        if n_repeats < 1:
+            raise ValueError("Use a positive integer for the number of independent fits!")
+        
         best_ghmm = None
         # Specify the length of the sequence for each lipid
         # Adapt lengths for removed flat sterols implementation
@@ -514,6 +518,12 @@ class PropertyCalculation(LeafletAnalysisBase):
             # init_params = "st", params = "st" -> Use the mean/covariance initialization from the GMM as provided below, and do not update them during HMM training. 
             # init_params = "stmc", params = "st" -> Overrides mean/covariance initialization from the GMM, and do not update them during HMM training.
             ghmm_i = GaussianHMM(n_components=2, **self._seeded_kwargs(hmm_kwargs))
+
+            if "c" in ghmm_i.params and "m" not in ghmm_i.params:
+                raise ValueError(
+                                "Updating covariances with fixed means is unsupported in hmmlearn 0.3.2. "
+                                "Use params='st' to freeze both or params='stmc' to update both."
+                                )
 
             # Inside the restart loop, after constructing ghmm_i:
             use_gmm_means = "m" not in ghmm_i.init_params
@@ -549,11 +559,27 @@ class PropertyCalculation(LeafletAnalysisBase):
             # Obtain the log-likelihood probability of the current model
             score_i = ghmm_i.score(X, lengths=lengths)
             # Check if the quality of the result improved
-            if score_i > best_score:
+            if np.isfinite(score_i) and score_i > best_score:
                 best_score = score_i
                 best_ghmm = ghmm_i
             # Delete the current model
             del ghmm_i
+
+        if best_ghmm is None:
+            raise RuntimeError("No HMM restart produced a finite log-likelihood.")
+
+        if best_ghmm.covariance_type == "spherical":
+            expected = (best_ghmm.n_components, dim, dim)
+            actual = best_ghmm.covars_.shape
+
+            if actual != expected:
+                print(
+                    "Warning: "
+                    f"hmmlearn returned spherical covariances with shape {actual}, "
+                    f"but expected {expected}. Covariance plots may show the wrong "
+                    "matrix for a state. Use covariance_type='diag' to avoid this issue."
+                )
+        
         return best_ghmm
 
     def predict_states(self):
