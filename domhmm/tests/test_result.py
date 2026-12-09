@@ -151,9 +151,6 @@ class TestResultContent:
             center = helpers.pbc_center(universe.select_atoms(TMD_LIST[0][str(leaflet)]))
             np.testing.assert_allclose(result.protein_positions[4, 0, leaflet], center, atol=1e-4)
         assert result.models["HMM"].keys() == analysis.trained_hmms.keys()
-        env = domhmm.DomainAnalysis(result).protein_environment(radius=20.0)
-        assert len(env["n_lipids"]) == 5 * 2
-        assert np.all(env["n_lipids"] > 0)
 
     def test_not_finished(self):
         """
@@ -193,14 +190,14 @@ class TestResultIO:
         script = textwrap.dedent("""
             import domhmm
             result = domhmm.DomHMMResult.load("result.pkl.gz")
-            analysis = domhmm.DomainAnalysis(result).run(n_jobs=1)
-            print(result.n_frames, len(analysis.results.leaflets["frame"]))
+            registration = domhmm.DomainAnalysis(result).registration(n_jobs=1)
+            print(result.n_frames, len(registration["ordered"]))
         """)
         env = {**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(domhmm.__file__))}
         process = subprocess.run([sys.executable, "-c", script], cwd=path.parent, capture_output=True, text=True,
                                  timeout=300, check=False, env=env)
         assert process.returncode == 0, process.stderr[-3000:]
-        assert process.stdout.split() == [str(N_FRAMES), str(2 * N_FRAMES)]
+        assert process.stdout.split() == [str(N_FRAMES), str(N_FRAMES)]
 
     def test_load_wrong_type(self, tmp_path):
         """
@@ -344,24 +341,21 @@ class TestResultIO:
 
 def test_domain_analysis_on_real_result(result):
     """
-    DomainAnalysis on the test membrane: serial and parallel runs agree (up to floating point rounding of the
-    Gaussian filter in other processes), and the areas are consistent
+    DomainAnalysis on the test membrane: compositions add up to 1 and match the domain assignment, and serial and
+    parallel registration runs agree (up to floating point rounding of the Gaussian filter in other processes)
     """
-    serial = domhmm.DomainAnalysis(result).run(n_jobs=1)
-    parallel = domhmm.DomainAnalysis(result).run(n_jobs=2)
-    for name in ("domains", "leaflets", "registration"):
-        for key, values in serial.results[name].items():
-            if np.issubdtype(np.asarray(values).dtype, np.floating):
-                np.testing.assert_allclose(values, parallel.results[name][key], rtol=1e-12, atol=1e-15)
-            else:
-                np.testing.assert_array_equal(values, parallel.results[name][key])
-    domains, leaflets = serial.results.domains, serial.results.leaflets
-    for t in range(result.n_frames):
+    analysis = domhmm.DomainAnalysis(result)
+    composition = analysis.composition()
+    for region, mask in (("ordered", result.in_domain), ("disordered", ~result.in_domain & (result.leaflet >= 0))):
         for leaflet in range(2):
-            row = (leaflets["frame_index"] == t) & (leaflets["leaflet"] == leaflet)
-            mask = (domains["frame_index"] == t) & (domains["leaflet"] == leaflet)
-            assert domains["n_lipids"][mask].sum() == leaflets["n_domain_lipids"][row][0]
-            assert domains["area"][mask].sum() == pytest.approx(
-                leaflets["ordered_area_fraction"][row][0] * leaflets["area"][row][0], rel=1e-5)
-    tracks = serial.track_domains()
-    assert np.all((tracks.track >= 0) == result.in_domain)
+            expected = np.sum(mask & (result.leaflet == leaflet), axis=0)
+            np.testing.assert_array_equal(composition["counts"][region][:, leaflet], expected)
+        total = sum(composition[region].values())
+        np.testing.assert_allclose(total[composition["counts"][region] > 0], 1.0)
+
+    serial = analysis.registration(n_jobs=1)
+    parallel = analysis.registration(n_jobs=2)
+    for key, values in serial.items():
+        np.testing.assert_allclose(values, parallel[key], rtol=1e-12, atol=1e-15)
+    assert serial["ordered"].shape == (result.n_frames,)
+    assert np.all(np.abs(serial["ordered"][np.isfinite(serial["ordered"])]) <= 1.0)

@@ -330,8 +330,8 @@ class DomHMMResult:
         value : str or numpy.ndarray
             ``"domain"``: domain label + 1 (0 = not in an ordered domain), ``"ordered"``: 1 for lipids in ordered
             domains, ``"order_state"``: HMM order state, ``"getis_ord"``: G*\\ :sub:`i`, ``"leaflet"``: leaflet, or an
-            array of shape ``(n_lipids, n_frames)`` (e.g. the ``track`` array of
-            :meth:`DomainAnalysis.track_domains() <domhmm.DomainAnalysis.track_domains>`, where -1 = no track).
+            array of shape ``(n_lipids, n_frames)``. Integer arrays are treated as labels with -1 = no label and
+            are shifted by +1.
             Excluded lipids get -1 for the domain-based values.
         """
         if isinstance(value, np.ndarray):
