@@ -179,10 +179,10 @@ class DomHMMResult:
         """
         resids = np.atleast_1d(resids)
         index = np.searchsorted(self.resids, resids)
-        index = np.clip(index, 0, self.n_lipids - 1)
-        if np.any(self.resids[index] != resids):
-            missing = resids[self.resids[index] != resids]
-            raise KeyError(f"Residue IDs {missing[:10].tolist()} are not part of the result.")
+        found = index < self.n_lipids
+        found[found] = self.resids[index[found]] == resids[found]
+        if not np.all(found):
+            raise KeyError(f"Residue IDs {resids[~found][:10].tolist()} are not part of the result.")
         return index
 
     def frame_index(self, frame: int) -> int:
@@ -410,8 +410,10 @@ class DomHMMResult:
             if not hasattr(universe.atoms, "tempfactors"):
                 universe.add_TopologyAttr("tempfactors")
             # Lipid index of each atom, -1 for residues that are not part of the result
-            pos = np.clip(np.searchsorted(self.resids, atoms.resids), 0, self.n_lipids - 1)
-            same = (self.resids[pos] == atoms.resids) & (self.resnames[pos] == atoms.resnames)
+            pos = np.searchsorted(self.resids, atoms.resids)
+            same = pos < self.n_lipids
+            same[same] = (self.resids[pos[same]] == atoms.resids[same]) & \
+                         (self.resnames[pos[same]] == atoms.resnames[same])
             atom_lipid = np.where(same, pos, -1)
             trajectory_frames = self.frames[t_idx]
 
