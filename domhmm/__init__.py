@@ -3,7 +3,7 @@ domhmm
 HMM model to determine Lo or Ld domains from coarse grained or atomistic MD simulations.
 """
 
-from .analysis import PropertyCalculation
+from .analysis import DomainAnalysis, DomHMMResult, PropertyCalculation
 
 # Handle versioneer
 from ._version import get_versions
