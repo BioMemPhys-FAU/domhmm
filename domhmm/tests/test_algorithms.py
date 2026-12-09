@@ -13,6 +13,13 @@ import domhmm
 from ..analysis import algorithms
 from . import utils
 
+from hmmlearn.hmm import GaussianHMM
+from sklearn.mixture import GaussianMixture
+
+from domhmm.analysis import domhmm as hmm_module
+
+from types import SimpleNamespace
+
 ERROR_TOLERANCE = 0.001
 
 
@@ -223,3 +230,4 @@ class TestAlgorithms:
         clusters = algorithms.hierarchical_clustering(weight_matrix_f=np.zeros((3, 3)), w_ii_f=np.full(3, 0.5),
                                                       core_lipids=np.zeros(3, dtype=bool))
         assert not clusters
+

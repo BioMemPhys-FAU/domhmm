@@ -168,7 +168,7 @@ class LeafletAnalysisBase(AnalysisBase):
             sterol_leaflet_rate: int = 1,
             asymmetric_membrane: bool = False,
             verbose: bool = True,
-            use_average_getis_ord: bool = False,
+            use_average_getis_ord: bool = True,
             result_plots: bool = False,
             trained_hmms: Dict[str, Any] = None,
             n_init_hmm: int = 2,
