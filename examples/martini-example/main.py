@@ -64,12 +64,18 @@ if __name__ == "__main__":
     # Average area per lipid, Scc, sterol order parameter and thickness of Lo and Ld lipids per frame and leaflet
     properties = analysis.domain_properties()
 
+    # Size of every ordered domain {"sizes": [upper, lower]} and number of domains per frame {"numbers": (n_frames, 2)}
+    statistics = analysis.domain_statistics()
+    print("Mean domain size:", statistics["sizes"][0].mean(), statistics["sizes"][1].mean(),
+          "Mean number of domains:", statistics["numbers"].mean(axis=0))
+
     # Figures of the publication
-    os.makedirs("test_plots", exist_ok=True)
-    analysis.plot_composition(filename="test_plots/composition.pdf")
-    analysis.plot_domain_properties(filename="test_plots/domain_properties.pdf")
-    analysis.plot_registration(registration, filename="test_plots/registration.pdf")
+    analysis.plot_composition(filename="composition.pdf")
+    analysis.plot_domain_properties(filename="domain_properties.pdf")
+    analysis.plot_registration(registration, filename="registration.pdf")
+    analysis.plot_domain_sizes(statistics, filename="domain_sizes.pdf")
+    analysis.plot_domain_numbers(statistics, filename="domain_numbers.pdf")
 
     # Domains for visualization: structure + domain labels of the first frame, coordinates of all frames
-    result.write_pdb("test_plots/domains.pdb", trajectory="test_plots/domains.xtc")
-    result.write_values("test_plots/domains_values.txt")
+    result.write_pdb("domains.pdb", trajectory="domains.xtc")
+    result.write_values("domains_values.txt")

@@ -77,7 +77,7 @@ Domain Analysis
 
 :class:`~domhmm.DomainAnalysis` calculates the lipid composition of the ordered domains, the interleaflet
 registration of the ordered and disordered regions, and the average properties (area per lipid, order parameters,
-thickness) of the ordered and disordered lipids, and creates the corresponding figures of the DomHMM publication. Lipids in an ordered domain
+thickness) of the ordered and disordered lipids, the size and number of the ordered domains, and creates the corresponding figures of the DomHMM publication. Lipids in an ordered domain
 are L\ :sub:`o` lipids, all other lipids of a leaflet are L\ :sub:`d` lipids. Lipids excluded from the leaflets (flat
 sterols) are not considered. Apart from the lipid thickness, no trajectory is needed.
 
@@ -177,6 +177,19 @@ trajectory.
 
 Without thickness, ``"d"`` is omitted; without sterols, ``"P2"`` is omitted.
 
+Domain Size and Number
+^^^^^^^^^^^^^^^^^^^^^^
+
+``domain_statistics()`` counts the lipids (sterols included) of every ordered domain and the number of ordered domains
+of each leaflet in every frame. The values are the same as counted from the clusters in ``model.results["Clustering"]``.
+
+.. code-block:: python
+
+    statistics = analysis.domain_statistics()
+    statistics["sizes"][0]           # sizes of all domains of the upper leaflet in all frames (1D array)
+    statistics["numbers"][:, 1]      # number of domains of the lower leaflet in every frame (0 without a domain)
+    statistics["sizes"][0].mean(), statistics["numbers"][:, 0].mean()
+
 Figures
 ^^^^^^^
 
@@ -184,7 +197,11 @@ The figures of the publication can be created directly. ``plot_composition()`` s
 p(Composition) of the L\ :sub:`o` (a) and L\ :sub:`d` (b) lipids; ``plot_domain_properties()`` shows the
 distributions of the average area per lipid, S\ :sub:`CC`, P\ :sub:`2` and thickness of the L\ :sub:`o` (black) and
 L\ :sub:`d` (red) lipids (panels for missing properties are omitted). ``plot_registration()`` shows the
-distributions of the registration of the L\ :sub:`o` and L\ :sub:`d` regions over all frames. All plot functions return a matplotlib figure, which can be adjusted further.
+distributions of the registration of the L\ :sub:`o` and L\ :sub:`d` regions over all frames.
+``plot_domain_sizes()`` and ``plot_domain_numbers()`` show the distributions of the domain sizes (bins of
+``bin_width`` lipids, default 10) and of the number of domains per frame of the upper (left) and lower (right)
+leaflet with common bins, and the mean as a dashed line. Frames without a domain count for the mean number of domains,
+but the histogram starts at one domain. All plot functions return a matplotlib figure, which can be adjusted further.
 
 .. code-block:: python
 
@@ -194,6 +211,12 @@ distributions of the registration of the L\ :sub:`o` and L\ :sub:`d` regions ove
     # Registration: histograms of the Pearson coefficients of all frames
     registration = analysis.registration(sigma=10, n_jobs=-1)
     analysis.plot_registration(registration, filename="registration.pdf")
+
+    # Domain sizes and numbers, with custom leaflet names in the titles
+    statistics = analysis.domain_statistics()
+    analysis.plot_domain_sizes(statistics, leaflet_names=("exoplasmic", "cytoplasmic"), filename="domain_sizes.pdf")
+    analysis.plot_domain_numbers(statistics, leaflet_names=("exoplasmic", "cytoplasmic"),
+                                 filename="domain_numbers.pdf")
 
     # Asymmetric membranes: one figure per leaflet (0 upper, 1 lower)
     for leaflet in (0, 1):

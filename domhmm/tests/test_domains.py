@@ -79,6 +79,44 @@ class TestComposition:
         np.testing.assert_array_equal(composition["counts"]["disordered"], [[97, 99]])
 
 
+class TestDomainStatistics:
+    """
+    Size and number of the ordered domains
+    """
+
+    def test_known_domains(self):
+        """
+        Frame 0: domains of 4 and 2 lipids in the upper leaflet, 3 lipids in the lower leaflet; frame 1: no domain.
+        Excluded lipids are not counted.
+        """
+        domain = np.full((2 * N, 2), -1, dtype=np.int32)
+        domain[[0, 1, 2, 3], 0] = 0
+        domain[[50, 51], 0] = 1
+        domain[[N, N + 1, N + 2], 0] = 0
+        result = utils.lattice_result(domain)
+        result.leaflet[N + 2, 0] = -1
+        statistics = domhmm.DomainAnalysis(result).domain_statistics()
+        np.testing.assert_array_equal(statistics["sizes"][0], [4, 2])
+        np.testing.assert_array_equal(statistics["sizes"][1], [2])
+        np.testing.assert_array_equal(statistics["numbers"], [[2, 1], [0, 0]])
+
+    def test_matches_clustering_dict(self):
+        """
+        Same sizes and numbers as counted from the clusters in the format of PropertyCalculation.results["Clustering"]
+        """
+        rng = np.random.default_rng(5)
+        domain = np.where(rng.random((2 * N, 6)) < 0.5, rng.integers(0, 4, (2 * N, 6)), -1).astype(np.int32)
+        domain[:, 2] = -1
+        result = utils.lattice_result(domain)
+        clusters = result.to_clustering_dict()
+        statistics = domhmm.DomainAnalysis(result).domain_statistics()
+        for leaflet in range(2):
+            sizes = [len(d) for c in clusters[str(leaflet)].values() for d in c]
+            numbers = [len(c) for c in clusters[str(leaflet)].values()]
+            np.testing.assert_array_equal(statistics["sizes"][leaflet], sizes)
+            np.testing.assert_array_equal(statistics["numbers"][:, leaflet], numbers)
+
+
 class TestRegistration:
     """
     Pearson correlation of the smoothed head group densities of both leaflets
@@ -284,4 +322,20 @@ class TestPlots:
         figure = analysis.plot_registration(registration, filename=tmp_path / "registration.png")
         assert len(figure.axes) == 2 and (tmp_path / "registration.png").exists()
         assert sum(patch.get_height() for patch in figure.axes[0].patches) == np.isfinite(registration["ordered"]).sum()
+        plt.close("all")
+
+    def test_plot_domain_sizes_and_numbers(self, analysis, tmp_path):
+        """
+        Histograms of the domain sizes and numbers of both leaflets with common bins
+        """
+        statistics = analysis.domain_statistics()
+        figure = analysis.plot_domain_sizes(statistics, filename=tmp_path / "sizes.png")
+        assert (tmp_path / "sizes.png").exists()
+        for ax, sizes in zip(figure.axes, statistics["sizes"]):
+            assert sum(patch.get_height() for patch in ax.patches) == len(sizes)
+            assert ax.get_xlim()[1] % 10 == 0
+        figure = analysis.plot_domain_numbers(statistics, leaflet_names=("exoplasmic", "cytoplasmic"),
+                                              filename=tmp_path / "numbers.png")
+        assert (tmp_path / "numbers.png").exists()
+        assert figure.axes[0].get_title() == "Number of ordered domains in exoplasmic leaflet"
         plt.close("all")

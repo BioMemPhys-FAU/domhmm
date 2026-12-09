@@ -14,8 +14,11 @@ thickness.
 * :meth:`DomainAnalysis.calc_thickness`: thickness of every lipid in z (the method of LiPyphilic's ``ZThickness``).
 * :meth:`DomainAnalysis.domain_properties`: average area per lipid, order parameters and thickness of the
   L\\ :sub:`o` and L\\ :sub:`d` lipids of each leaflet in every frame.
-* :meth:`DomainAnalysis.plot_composition` and :meth:`DomainAnalysis.plot_domain_properties`: the corresponding
-  figures of the publication.
+* :meth:`DomainAnalysis.domain_statistics`: size of every ordered domain and number of ordered domains of each
+  leaflet in every frame.
+* :meth:`DomainAnalysis.plot_composition`, :meth:`DomainAnalysis.plot_domain_properties`,
+  :meth:`DomainAnalysis.plot_registration`, :meth:`DomainAnalysis.plot_domain_sizes` and
+  :meth:`DomainAnalysis.plot_domain_numbers`: the corresponding figures of the publication.
 
 Lipids in an ordered domain (``result.domain >= 0``) are L\\ :sub:`o` lipids, all other lipids of a leaflet are
 L\\ :sub:`d` lipids. Lipids excluded from the leaflets (flat sterols, ``result.leaflet == -1``) are not considered.
@@ -388,6 +391,32 @@ class DomainAnalysis:
         return output
 
     # ------------------------------ PLOTS ------------------------------------------------------------------------- #
+    def domain_statistics(self) -> Dict[str, object]:
+        """
+        Size and number of the ordered domains of each leaflet.
+
+        Returns
+        -------
+        statistics : dict
+            ``"sizes"``: list ``[upper, lower]`` with the number of lipids (sterols included) of every ordered domain
+            of a leaflet in all frames, ordered by frame and by domain label (largest domain of a frame first).
+            ``"numbers"``: number of ordered domains of each leaflet in every frame, shape ``(n_frames, 2)``
+            (upper, lower leaflet), 0 in frames without a domain.
+        """
+        result = self.result
+        sizes = []
+        numbers = np.zeros((result.n_frames, 2), dtype=np.int64)
+        for leaflet in range(2):
+            labels = np.where(result.leaflet == leaflet, result.domain, -1)
+            n_labels = max(int(labels.max()) + 1, 1)
+            # Number of lipids with each domain label in each frame, shape (n_frames, n_labels)
+            members = np.zeros((result.n_frames, n_labels), dtype=np.int64)
+            lipid, frame = np.nonzero(labels >= 0)
+            np.add.at(members, (frame, labels[lipid, frame]), 1)
+            sizes.append(members[members > 0])
+            numbers[:, leaflet] = np.count_nonzero(members, axis=1)
+        return {"sizes": sizes, "numbers": numbers}
+
     def plot_composition(self, composition: Optional[dict] = None, leaflet: Optional[int] = None,
                          resnames: Optional[Sequence[str]] = None, colors: Optional[Dict[str, str]] = None,
                          filename: Optional[str] = None):
@@ -547,4 +576,92 @@ class DomainAnalysis:
         figure.tight_layout()
         if filename is not None:
             figure.savefig(filename, dpi=300, bbox_inches="tight")
+        return figure
+
+    def plot_domain_sizes(self, statistics: Optional[dict] = None, bin_width: int = 10,
+                          leaflet_names: Sequence[str] = ("upper", "lower"), filename: Optional[str] = None):
+        """
+        Distributions of the size of the ordered domains of the upper (left) and lower (right) leaflet, with the mean
+        size as a dashed line.
+
+        Parameters
+        ----------
+        statistics : dict or None
+            Output of :meth:`domain_statistics`, calculated if None
+        bin_width : int
+            Width of the bins in lipids. The bins are the same in both panels and cover the largest domain.
+        leaflet_names : sequence of str
+            Names of the two leaflets in the titles, e.g. ``("exoplasmic", "cytoplasmic")``
+        filename : str or None
+            Save the figure to this file
+
+        Returns
+        -------
+        figure : matplotlib.figure.Figure
+        """
+        statistics = self.domain_statistics() if statistics is None else statistics
+        sizes = [np.asarray(values) for values in statistics["sizes"]]
+        max_size = max((values.max() for values in sizes if len(values)), default=0)
+        x_max = max_size + bin_width - max_size % bin_width  # rounded up to the next multiple of bin_width
+        bins = np.arange(0, x_max + bin_width, bin_width)
+        return self._plot_domain_histograms(sizes, bins, x_min=0, x_max=x_max, leaflet_names=leaflet_names,
+                                            title="Size of ordered domains", xlabel="Number of lipids in domain",
+                                            mean_format="{:.0f}", filename=filename)
+
+    def plot_domain_numbers(self, statistics: Optional[dict] = None,
+                            leaflet_names: Sequence[str] = ("upper", "lower"), filename: Optional[str] = None):
+        """
+        Distributions of the number of ordered domains per frame in the upper (left) and lower (right) leaflet, with
+        the mean number as a dashed line. Frames without a domain are part of the mean, but not of the histogram,
+        which starts at one domain.
+
+        Parameters
+        ----------
+        statistics : dict or None
+            Output of :meth:`domain_statistics`, calculated if None
+        leaflet_names : sequence of str
+            Names of the two leaflets in the titles, e.g. ``("exoplasmic", "cytoplasmic")``
+        filename : str or None
+            Save the figure to this file
+
+        Returns
+        -------
+        figure : matplotlib.figure.Figure
+        """
+        statistics = self.domain_statistics() if statistics is None else statistics
+        numbers = np.asarray(statistics["numbers"])
+        numbers = [numbers[:, leaflet] for leaflet in range(2)]
+        x_max = max(int(numbers[0].max(initial=0)), int(numbers[1].max(initial=0)), 2)
+        bins = np.arange(1, x_max + 1)
+        figure = self._plot_domain_histograms(numbers, bins, x_min=1, x_max=x_max, leaflet_names=leaflet_names,
+                                              title="Number of ordered domains", xlabel="Number of domains",
+                                              mean_format="{:.2f}", filename=None)
+        if x_max <= 10:
+            for ax in figure.axes:
+                ax.set_xticks(np.arange(1, x_max + 1))
+        if filename is not None:
+            figure.savefig(filename)
+        return figure
+
+    @staticmethod
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-locals
+    def _plot_domain_histograms(values, bins, x_min, x_max, leaflet_names, title, xlabel, mean_format, filename):
+        """
+        Histograms of one quantity of the upper and lower leaflet with common bins and axis limits
+        """
+        y_max = max(np.histogram(data, bins=bins)[0].max() for data in values)
+        figure, axes = plt.subplots(1, 2, figsize=(12, 5), sharex=True)
+        for ax, data, name in zip(axes, values, leaflet_names):
+            ax.hist(data, bins=bins, edgecolor="black", alpha=0.7, color="b")
+            ax.set_title(f"{title} in {name} leaflet")
+            ax.set_xlim(x_min, x_max)
+            ax.set_ylim(0, y_max + 100)
+            ax.set_xlabel(xlabel)
+            ax.set_ylabel("Occurrences")
+            if len(data):
+                mean = data.mean()
+                ax.axvline(mean, color="black", linestyle="--", linewidth=2, label=f"Mean = {mean_format.format(mean)}")
+                ax.legend()
+        if filename is not None:
+            figure.savefig(filename)
         return figure

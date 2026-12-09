@@ -50,11 +50,14 @@ if __name__ == "__main__":
     registration = analysis.registration(sigma=10, n_jobs=-1)  # interleaflet registration of Lo and Ld regions
     analysis.calc_thickness(uni)                               # lipid thickness (needs the trajectory)
     properties = analysis.domain_properties()                  # average APL, Scc, sterol order and thickness
+    statistics = analysis.domain_statistics()                  # domain sizes and number of domains per frame
 
     # Figures of the publication
     analysis.plot_composition(filename="composition.pdf")
     analysis.plot_domain_properties(filename="domain_properties.pdf")
     analysis.plot_registration(registration, filename="registration.pdf")
+    analysis.plot_domain_sizes(statistics, filename="domain_sizes.pdf")
+    analysis.plot_domain_numbers(statistics, filename="domain_numbers.pdf")
 
     # Domains for visualization: structure + domain labels of the first frame, coordinates of all frames
     result.write_pdb("domains.pdb", trajectory="domains.xtc")
