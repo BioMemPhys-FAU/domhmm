@@ -25,6 +25,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import MDAnalysis as mda
+import domhmm
 
 N_FRAMES = 100
 SPATIAL_SEED = 42
@@ -95,23 +97,22 @@ def run_domhmm(path, composition):
             "init_params": "st",
             "params": "stmc"
         },
-        verbose=True,
-        result_plots=True
+        verbose=False,
+        result_plots=False
     )
 
-    model.run(verbose=True)
+    model.run(verbose=False)
 
     return model
 
 
-def synthetic_root():
-    """
-    Read the correct data paths
-    """
-    
-    default = Path(__file__).resolve().parent / "SyntheticExamples"
-    return Path(os.environ.get("DOMHMM_SYNTHETIC_ROOT", default)).expanduser().resolve()
-
+def synthetic_root() -> Path:
+    """Return the path to the synthetic circle fixtures."""
+    return (
+        Path(__file__).resolve().parent
+        / "data" / "SyntheticExamples"
+        / "DomHMM_circles_DPPC25_50_60_75_jitter010"
+    )
 
 def read_truth(root, composition):
     """
@@ -119,7 +120,7 @@ def read_truth(root, composition):
     """
 
     filename = f"circle_DPPC{composition}_jitter010_truth.npz"
-    archives = [root / "DomHMM_circles_DPPC25_50_60_jitter010"]
+    archives = [root ]
 
     candidates = [folder / "trajectory" / filename for folder in archives]
     for path in candidates:
@@ -214,7 +215,7 @@ def test_synthetic_circle(composition, mode, monkeypatch):
     resids, leaflets, ordered = read_truth(root, composition)
 
     #Run domhmm
-    model = run_domhmm(path = root / Path("trajecotry") , composition)
+    model = run_domhmm(path = root / Path("trajectory") , composition = composition)
 
     #If requested use known ordered states
     assert model.n_frames == N_FRAMES
@@ -235,4 +236,4 @@ def test_synthetic_circle(composition, mode, monkeypatch):
             dppc_ids,
             dipc_ids,
             bounds=bounds,
-            minima=minima,
+            minima=minima, context=f"DPPC{composition}, {mode} labels, leaflet {leaflet}")
