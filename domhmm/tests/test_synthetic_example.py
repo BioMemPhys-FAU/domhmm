@@ -1,16 +1,23 @@
-"""Regression checks for the four synthetic DomHMM circles.
+"""Regression tests for circular DPPC domains in synthetic bilayers.
 
-Put this file next to SyntheticExamples/, or set DOMHMM_SYNTHETIC_ROOT
-to the absolute path of that directory. Run:
-    python -m pytest -v test_synthetic_circles.py
+The suite covers four 100-frame DPPC/DIPC trajectories with 25, 50, 60,
+and 75 mol% DPPC. In each leaflet, DPPC forms a single circular patch
+in a DIPC background. Lipids were placed on a grid with random lateral
+jitter of up to 0.1 Å along each axis. The patch changes position
+across frames, while each lipid species retains a fixed conformation:
+DPPC has straighter tails and DIPC has kinked tails.
 
-SyntheticExamples/ should contain the four update_10_12_<mol%>/results.pkl
-files and the extracted benchmark archives. Only load pickles you trust.
+Both test cases check cluster counts, DPPC recovery, DIPC exclusion,
+and cluster purity in each leaflet:
 
-"fitted" checks saved fitted results; it does not refit the HMM.
-"known" replaces the fitted labels and reruns Getis–Ord and clustering.
-Both modes use the same scoring code; only the expectations change.
+1. Fitted labels: Check whether saved DomHMM results meet the expected
+   cluster-count bounds and composition thresholds.
+2. Ground-truth labels: Rerun the Getis–Ord and clustering steps with
+   all DPPC labeled ordered and all DIPC labeled disordered. Require
+   exactly one cluster containing all DPPC and no DIPC in every frame
+   of each leaflet.
 """
+
 import os
 import pickle
 from pathlib import Path
@@ -33,9 +40,9 @@ FITTED_MINIMUMS = (0.80, 0.80, 0.85)
 KNOWN_MINIMUMS = (1.0, 1.0, 1.0)
 
 
-def run_domhmm(frac, path):
-    path2xtc = f"{path}/circle_DPPC{frac}_jitter010.xtc"
-    path2tpr = f"{path}/circle_DPPC{frac}_jitter010.pdb"
+def run_domhmm(path, composition):
+    path2xtc = path / Path(f"circle_DPPC{composition}_jitter010.xtc")
+    path2tpr = path / Path(f"circle_DPPC{composition}_jitter010.pdb")
 
     uni = mda.Universe(path2tpr, path2xtc)
 
@@ -98,17 +105,22 @@ def run_domhmm(frac, path):
 
 
 def synthetic_root():
-    default = Path(__file__).resolve().parent / "SyntheticExamples/trajectory"
+    """
+    Read the correct data paths
+    """
+    
+    default = Path(__file__).resolve().parent / "SyntheticExamples"
     return Path(os.environ.get("DOMHMM_SYNTHETIC_ROOT", default)).expanduser().resolve()
 
 
 def read_truth(root, composition):
+    """
+    Each jittered trajectory comes with a ground truth. Each DPPC gets an ordered label, each DIPC gets a disordered label.
+    """
+
     filename = f"circle_DPPC{composition}_jitter010_truth.npz"
     archives = [root / "DomHMM_circles_DPPC25_50_60_jitter010"]
-    if composition == 75:
-        # The 75% benchmark was delivered in a separate archive. It can
-        # also be copied into the common trajectory folder.
-        archives.append(root / "DomHMM_circle_DPPC75_jitter010")
+
     candidates = [folder / "trajectory" / filename for folder in archives]
     for path in candidates:
         if path.is_file():
@@ -126,6 +138,11 @@ def read_truth(root, composition):
 
 
 def use_known_labels(model, ordered_by_resid):
+    """
+    This function runs the Getis-Ord Statistic and the parallel clustering algorithm again but using the "ground truth" data.
+    The test using this output from DomHMM essentially asks: Can the hierarchical clustering correctly identfiy a domain if all ordered states are predicted perfectly.
+    """
+    
     seen = set()
     for lipid, (resids, *_rest) in model.results["train_data_per_type"].items():
         ids = list(resids)
@@ -155,6 +172,8 @@ def assert_leaflet(frames, dppc_ids, dipc_ids, *, bounds, minima, context):
     for frame in range(N_FRAMES):
         clusters = frames[frame]
         where = f"{context}, frame {frame}"
+
+        # Check for number of clusters identified in a previous run -> With out perfect labelling of the ordered states DomHMM can predict a splitted main domain or some random DIPC-only domains
         assert lo <= len(clusters) <= hi, (
             f"{where}: got {len(clusters)} domains; expected [{lo}, {hi}]"
         )
@@ -177,12 +196,9 @@ def assert_leaflet(frames, dppc_ids, dipc_ids, *, bounds, minima, context):
             purity.append(n_dppc / len(members))
 
     assert purity, f"{context}: no clusters in any frame"
-    for name, values, minimum in zip(
-        ("DPPC recovery", "DIPC exclusion", "DPPC purity"),
-        (recovery, exclusion, purity),
-        minima,
-        strict=True,
-    ):
+
+    #Check for each of the three properties if DomHMM full fills minimum requirements
+    for name, values, minimum in zip( ("DPPC recovery", "DIPC exclusion", "DPPC purity"), (recovery, exclusion, purity), minima, strict=True,):
         score = float(np.mean(values))
         assert score >= minimum, (
             f"{context}: mean {name} {score:.2%} is below {minimum:.2%}"
@@ -192,22 +208,20 @@ def assert_leaflet(frames, dppc_ids, dipc_ids, *, bounds, minima, context):
 @pytest.mark.parametrize("composition", tuple(FITTED_DOMAIN_BOUNDS), ids=lambda c: f"DPPC{c}")
 @pytest.mark.parametrize("mode", ("fitted", "known"))
 def test_synthetic_circle(composition, mode, monkeypatch):
+
+    #Route to stored trajectories
     root = synthetic_root()
     resids, leaflets, ordered = read_truth(root, composition)
-    pickle_path = root / f"update_10_12_{composition}" / "results.pkl"
-    assert pickle_path.is_file(), f"Missing trusted DomHMM model: {pickle_path}"
 
-    # Older pickles contain relative XTC paths from the original run
-    # directory. Resolve the pickle location before temporarily entering
-    # that directory. Pytest restores the starting directory on exit.
-    with monkeypatch.context() as legacy_paths:
-        legacy_paths.chdir(pickle_path.parent)
-        with pickle_path.open("rb") as f:
-            model = pickle.load(f)
-        assert model.n_frames == N_FRAMES
-        if mode == "known":
-            use_known_labels(model, dict(zip(resids, ordered, strict=True)))
-        clustering = model.results["Clustering"]
+    #Run domhmm
+    model = run_domhmm(path = root / Path("trajecotry") , composition)
+
+    #If requested use known ordered states
+    assert model.n_frames == N_FRAMES
+    if mode == "known":
+        use_known_labels(model, dict(zip(resids, ordered, strict=True)))
+    
+    clustering = model.results["Clustering"]
 
     minima = KNOWN_MINIMUMS if mode == "known" else FITTED_MINIMUMS
     for leaflet in (0, 1):
