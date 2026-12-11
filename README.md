@@ -187,7 +187,7 @@ Violating the following assumptions does not always produce an error message, bu
 - **Manual leaflet selections** (`leaflet_select` as a list) must contain only these head group atoms (no sterols, no other lipid atoms), with the upper leaflet first.
 - **Automatic leaflet assignment** relies on MDAnalysis' `LeafletFinder` and requires two separated, connected leaflets. It can fail for membranes with pores, lipids undergoing flip-flop, or an unsuitable `cutoff` in `leaflet_kwargs`. Leaflet `0` is always the upper leaflet.
 - **Leaflet update intervals.** `lipid_leaflet_rate` (default `None`, i.e. assigned once) and `sterol_leaflet_rate` (default `1`, i.e. every analysed frame) must be positive integers. If phospholipids may flip-flop, use `lipid_leaflet_rate=1`; it adds only a few milliseconds per frame.
-- **Transmembrane proteins** are represented by the center of a compact group of atoms per leaflet (`tmd_protein_list`); they occupy area in the tessellation but are not classified.
+- **Transmembrane proteins** are represented by the center of a compact group of atoms per leaflet (`tmd_protein_list`); they occupy one Voronoi cell, like a lipid, and are not classified. This has only been tested for single-pass helices; for larger proteins, the area per lipid of the neighbouring lipids is overestimated.
 
 ### Example Script
 You can use the DomHMM library like in this example script
