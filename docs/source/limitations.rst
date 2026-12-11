@@ -70,3 +70,10 @@ Transmembrane proteins
   area in the Voronoi tessellation; the protein is not classified as ordered or disordered.
 * The selected atoms should be close to each other. The center of a selection that spans more than half of the box
   is not well-defined under periodic boundary conditions.
+* **Protein size.** The single point gets one Voronoi cell, like a lipid, irrespective of the actual cross-section of
+  the protein. The area the protein occupies beyond this cell is assigned to the neighbouring lipids, which can
+  overestimate their area per lipid and bias them towards the disordered state. This approximation has only been
+  tested for single-pass transmembrane helices, whose cross-section is comparable to that of a lipid. It becomes
+  increasingly inaccurate for larger proteins (multi-pass helical bundles, β-barrels, protein complexes), for which the
+  area per lipid of the neighbouring lipids, and therefore their classification, should be interpreted with care.
+  Unlike FATSLiM, DomHMM does not include the protein atoms within the lipid Voronoi cells in the tessellation.

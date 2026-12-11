@@ -37,3 +37,27 @@ if __name__ == "__main__":
 
     # Run option can be updated by parameters such as start=0, stop=100, step=5
     model.run(start=0, stop=100)
+
+    # Final results as a DomHMMResult: arrays indexed by lipid and frame. It does not depend on the trajectory and
+    # can be saved and loaded anywhere. The transmembrane protein occupies area but is not part of the result.
+    result = model.get_result()
+    result.save("domhmm_result.pkl.gz")
+    result = domhmm.DomHMMResult.load("domhmm_result.pkl.gz")
+
+    # Post-analysis of the ordered (Lo) and disordered (Ld) lipids
+    analysis = domhmm.DomainAnalysis(result)
+    composition = analysis.composition()                       # lipid composition of Lo and Ld lipids
+    registration = analysis.registration(sigma=10, n_jobs=-1)  # interleaflet registration of Lo and Ld regions
+    analysis.calc_thickness(uni)                               # lipid thickness (needs the trajectory)
+    properties = analysis.domain_properties()                  # average APL, Scc, sterol order and thickness
+    statistics = analysis.domain_statistics()                  # domain sizes and number of domains per frame
+
+    # Figures of the publication
+    analysis.plot_composition(filename="composition.pdf")
+    analysis.plot_domain_properties(filename="domain_properties.pdf")
+    analysis.plot_registration(registration, filename="registration.pdf")
+    analysis.plot_domain_sizes(statistics, filename="domain_sizes.pdf")
+    analysis.plot_domain_numbers(statistics, filename="domain_numbers.pdf")
+
+    # Domains for visualization: structure + domain labels of the first frame, coordinates of all frames
+    result.write_pdb("domains.pdb", trajectory="domains.xtc")

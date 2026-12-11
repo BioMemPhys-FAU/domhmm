@@ -1,5 +1,4 @@
 import os
-import pickle
 
 import MDAnalysis as mda
 
@@ -42,24 +41,41 @@ if __name__ == "__main__":
     # Run option can be updated by parameters such as start=0, stop=100, step=5
     model.run()
 
-    # Clustering result is in dictionary format such as
-    # {frame_number : [[Cluster 1 Residue Indexes], [Cluster 2 Residue Indexes], ...]}
-    clusters = model.results["Clustering"]
+    # Final results as a DomHMMResult: arrays indexed by lipid and frame (leaflets, order states, domains, area per
+    # lipid, Scc, Getis-Ord, head group positions). It does not depend on the trajectory and can be saved and loaded
+    # anywhere. (A pickled PropertyCalculation reopens the trajectory files from their original location.)
+    result = model.get_result()
+    result.save("domhmm_result.pkl.gz")
+    result = domhmm.DomHMMResult.load("domhmm_result.pkl.gz")
 
-    # For further work, user can use training data which contains area per lipid and Scc order parameters
-    data = model.results["train_data_per_type"]
+    # Post-analysis of the ordered (Lo) and disordered (Ld) lipids
+    analysis = domhmm.DomainAnalysis(result)
 
-    # Residue ids in the same order with training data rows
-    popc_res_ids = data["POPC"][0]
+    # Lipid composition of Lo and Ld lipids: {"ordered": {resname: (n_frames, 2)}, "disordered": {...}}
+    composition = analysis.composition()
 
-    # Area per lipid and Scc order parameter for each residues each frame in order [[apl_1, scc_1_1, scc_1_2], ...]
-    # For Sterols, there is only one
-    popc_parameters = data["POPC"][1]
+    # Interleaflet registration of the Lo and Ld regions per frame (Pearson correlation of Gaussian densities)
+    registration = analysis.registration(sigma=10, n_jobs=-1)
+    print("Lo registration:", registration["ordered"].mean(), "Ld registration:", registration["disordered"].mean())
 
-    # Model's itself or required result sections can be save via pickle
-    with open('model_dump.pickle', 'wb') as file:
-        pickle.dump(model, file)
+    # Lipid thickness (the only part that needs the trajectory). For sterols, all carbon atoms are used.
+    thickness = analysis.calc_thickness(uni)
 
-    # Model can be load again with pickle
-    with open('model_dump.pickle', 'rb') as file:
-        model_loaded = pickle.load(file)
+    # Average area per lipid, Scc, sterol order parameter and thickness of Lo and Ld lipids per frame and leaflet
+    properties = analysis.domain_properties()
+
+    # Size of every ordered domain {"sizes": [upper, lower]} and number of domains per frame {"numbers": (n_frames, 2)}
+    statistics = analysis.domain_statistics()
+    print("Mean domain size:", statistics["sizes"][0].mean(), statistics["sizes"][1].mean(),
+          "Mean number of domains:", statistics["numbers"].mean(axis=0))
+
+    # Figures of the publication
+    analysis.plot_composition(filename="composition.pdf")
+    analysis.plot_domain_properties(filename="domain_properties.pdf")
+    analysis.plot_registration(registration, filename="registration.pdf")
+    analysis.plot_domain_sizes(statistics, filename="domain_sizes.pdf")
+    analysis.plot_domain_numbers(statistics, filename="domain_numbers.pdf")
+
+    # Domains for visualization: structure + domain labels of the first frame, coordinates of all frames
+    result.write_pdb("domains.pdb", trajectory="domains.xtc")
+    result.write_values("domains_values.txt")

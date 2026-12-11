@@ -10,3 +10,12 @@ API Documentation
     :members:
     :undoc-members:
     :show-inheritance:
+
+
+.. autoclass:: domhmm.DomHMMResult
+    :members:
+    :show-inheritance:
+
+
+.. autoclass:: domhmm.DomainAnalysis
+    :members:

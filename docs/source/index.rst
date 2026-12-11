@@ -6,5 +6,7 @@ Welcome to DomHMM documentation!
    :caption: Contents:
 
    getting_started
+   post-analysis
+   limitations
    tips
    api

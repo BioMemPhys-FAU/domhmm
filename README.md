@@ -24,6 +24,9 @@ With DomHMM you can:
 - Calculate the area per lipid for each lipid in every leaflet.
 - Compute the average S<sub>CC</sub> parameter for each acyl chain of every lipid.
 - Identify lateral nano- and microdomains in your membrane simulations.
+- Store the final results in a self-contained `DomHMMResult` object that can be saved, loaded and analysed without the trajectory.
+- Analyse the ordered (L<sub>o</sub>) and disordered (L<sub>d</sub>) lipids with `DomainAnalysis`: lipid composition, interleaflet registration, lipid thickness and average domain properties, including the corresponding figures.
+- Write the domains as a PDB/XTC file for visualization (e.g., in VMD).
 
 Documentation
 --------------
@@ -184,7 +187,7 @@ Violating the following assumptions does not always produce an error message, bu
 - **Manual leaflet selections** (`leaflet_select` as a list) must contain only these head group atoms (no sterols, no other lipid atoms), with the upper leaflet first.
 - **Automatic leaflet assignment** relies on MDAnalysis' `LeafletFinder` and requires two separated, connected leaflets. It can fail for membranes with pores, lipids undergoing flip-flop, or an unsuitable `cutoff` in `leaflet_kwargs`. Leaflet `0` is always the upper leaflet.
 - **Leaflet update intervals.** `lipid_leaflet_rate` (default `None`, i.e. assigned once) and `sterol_leaflet_rate` (default `1`, i.e. every analysed frame) must be positive integers. If phospholipids may flip-flop, use `lipid_leaflet_rate=1`; it adds only a few milliseconds per frame.
-- **Transmembrane proteins** are represented by the center of a compact group of atoms per leaflet (`tmd_protein_list`); they occupy area in the tessellation but are not classified.
+- **Transmembrane proteins** are represented by the center of a compact group of atoms per leaflet (`tmd_protein_list`); they occupy one Voronoi cell, like a lipid, and are not classified. This has only been tested for single-pass helices; for larger proteins, the area per lipid of the neighbouring lipids is overestimated.
 
 ### Example Script
 You can use the DomHMM library like in this example script
@@ -221,6 +224,41 @@ if __name__ == "__main__":
 - `seed` makes the analysis reproducible. The model trainings and the significance test of the Getis-Ord statistic are stochastic, and runs with the same seed and settings give the same results. Without a seed, a random one is drawn and stored in `model.results["seed"]`, so the run can be repeated later
 - Since `result_plots` option is set to enable, intermediate plots will be shown as in the below image. 
 ![Example Script Intermediate Plots](docs/images/Figure1_v1.png)
+
+### Results and post-analysis
+
+After `model.run()`, the final results are collected in a `DomHMMResult` object. All per-lipid quantities are arrays of shape `(n_lipids, n_frames)`: leaflet (`0` upper, `1` lower, `-1` excluded), order state (`1` ordered, `0` disordered), domain (`-1` outside ordered domains), area per lipid, S<sub>CC</sub> order parameters, Getis-Ord statistic and head group positions. The result does not depend on the trajectory, so it can be saved and analysed on another machine.
+
+```
+result = model.get_result()
+result.save("domhmm_result.pkl.gz")
+result = domhmm.DomHMMResult.load("domhmm_result.pkl.gz")
+
+# Domains for visualization: structure with the domain labels, coordinates of all analysed frames
+result.write_pdb("domains.pdb", trajectory="domains.xtc")
+result.write_values("domains_values.txt")
+```
+
+`DomainAnalysis` performs the analyses of the ordered (L<sub>o</sub>) and disordered (L<sub>d</sub>) lipids and creates the corresponding figures:
+
+```
+analysis = domhmm.DomainAnalysis(result)
+
+composition = analysis.composition()                       # p(Composition) of L_o and L_d lipids per frame and leaflet
+registration = analysis.registration(sigma=10, n_jobs=-1)  # interleaflet registration of L_o and L_d regions per frame
+thickness = analysis.calc_thickness(uni)                   # lipid thickness (the only step that needs the trajectory)
+properties = analysis.domain_properties()                  # average APL, S_CC, sterol order and thickness of L_o and L_d
+
+analysis.plot_composition(filename="composition.pdf")
+analysis.plot_domain_properties(filename="domain_properties.pdf")
+analysis.plot_registration(registration, filename="registration.pdf")
+```
+
+- Results are arrays of shape `(n_frames, 2)` with one column per leaflet, e.g. `composition["ordered"]["CHOL"][:, 0]` is the fraction of cholesterol among the ordered lipids of the upper leaflet in each frame
+- The plots combine both leaflets by default. For asymmetric membranes, plot each leaflet with `leaflet=0` or `leaflet=1`
+- The thickness can be saved with `numpy.save` and passed back later with `domhmm.DomainAnalysis(result, thickness=thickness)`, so that the trajectory is not needed again
+- A pickled `PropertyCalculation` reopens the trajectory files from their original location; save the `DomHMMResult` instead
+- See the [Post-Analysis](https://domhmm.readthedocs.io/en/latest/post-analysis.html) page of the documentation for details
 
 ### Copyright
 

@@ -10,5 +10,3 @@ This page details how to get start with DomHMM.
     what-is-domhmm
     installation
     how-to-run
-    limitations
-    post-analysis
