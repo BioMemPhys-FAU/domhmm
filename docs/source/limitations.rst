@@ -52,12 +52,20 @@ Leaflet assignment
   undulations, or an unsuitable ``cutoff`` in ``leaflet_kwargs``. DomHMM raises an error if LeafletFinder does not find
   exactly two groups and logs a warning if head groups lie on the wrong side of the bilayer midplane. In such cases,
   adjust ``leaflet_kwargs`` or provide the leaflets manually.
-* **Update intervals.** By default (``lipid_leaflet_rate=None``), lipids are assigned to leaflets only once, when
-  ``PropertyCalculation`` is created (at the current frame of the trajectory, normally the first frame), so lipids
-  undergoing flip-flop keep their initial leaflet. Use ``lipid_leaflet_rate=1`` to update the assignment in every
-  analysed frame if phospholipid flip-flops can occur; this adds only a few milliseconds per frame. Sterols are
-  re-assigned every ``sterol_leaflet_rate`` analysed frames (default ``1``, i.e. every frame), and between two updates
-  they keep their previous assignment.
+* **Update intervals.** By default (``lipid_leaflet_rate=None``), non-sterol lipids are assigned to leaflets when
+  ``PropertyCalculation`` is created, using the current trajectory frame for automatic assignment.
+  These assignments remain fixed throughout the analysis, even if a lipid flips to the other leaflet.
+
+  To track leaflet changes, set ``lipid_leaflet_rate`` to a positive integer. LeafletFinder runs
+  at the first analysed frame and then at the specified interval, measured in analysed frames.
+  For example, ``lipid_leaflet_rate=1`` updates the assignments at every analysed frame. This
+  added only a few milliseconds per frame in our benchmark systems. If ``leaflet_select`` is
+  specified manually, the first automatic update replaces those selections. To retain manual
+  assignments throughout the analysis, leave ``lipid_leaflet_rate=None``.
+
+  Sterol assignments are updated every ``sterol_leaflet_rate`` analysed frames (default ``1``)
+  and whenever a full leaflet reassignment is triggered by ``lipid_leaflet_rate``. Between
+  updates, sterols retain their most recent assignment.
 * **Sterols lying flat in the membrane.** Sterols with :math:`S_{CC} < -0.25` are considered to lie flat between the
   leaflets. In such frames they are excluded from the area per lipid calculation, their properties are set to ``NaN``,
   and their leaflet assignment is set to ``-1``.
