@@ -34,11 +34,11 @@ This page contains useful tips that will improve your experience of DomHMM
     length of the first trajectory frame with ``box_length`` to reproduce the values of LiPyphilic's ``Registration``.
 
 .. tip::
-    DomHMM first fits a Gaussian mixture model (GMM) to the lipid features. It then fits a Gaussian hidden Markov model (GHMM) to the time series of individual lipids to infer their order state in each frame.
+    By default, DomHMM fits a Gaussian mixture model (GMM) before fitting a Gaussian hidden Markov model (GHMM) to infer lipid order states over time. With ``init_params="st"``, the GHMM uses the GMM's state-specific mean vectors and covariance matrices as starting values, while ``hmmlearn`` randomly initializes the initial state probabilities and the transition matrix. With ``params="stmc"``, all four sets of parameters are updated during fitting.
 
-To initialize the GHMM with the state-specific means and covariance matrices from the GMM, we recommend ``hmm_kwargs={"init_params": "st", "params": "stmc"}``. With ``init_params="st"``, ``hmmlearn`` randomly initializes only the initial state probabilities and the transition matrix. The means and covariance matrices are initialized from the GMM. With ``params="stmc"``, all four sets of parameters are updated during fitting.
+These are the DomHMM defaults, so you can leave ``hmm_kwargs`` unset. If you supply custom options and use the GMM to initialize the GHMM covariances, specify the same ``covariance_type`` for both models (``"full"`` by default).
 
-After fitting, check that the GHMM means and covariances are consistent with the observed distributions of area per lipid (APL) and the tail order parameters (SCC). The diagnostic plot ``d.pdf`` can help you assess whether the fitted states are physically meaningful.
+Set ``result_plots=True`` to inspect ``GMM_plots.pdf``. Compare the fitted GMM and GHMM distributions with the observed area per lipid (APL) and tail order parameters to assess whether the fitted states are physically meaningful.
 
 .. tip::
     DomHMM is a fresh open source project. If you face any problems or bugs, you can refer it in issue pages of project's repository. We are looking forward to improve our project and support our users.
