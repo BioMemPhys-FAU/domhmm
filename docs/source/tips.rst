@@ -34,10 +34,17 @@ This page contains useful tips that will improve your experience of DomHMM
     length of the first trajectory frame with ``box_length`` to reproduce the values of LiPyphilic's ``Registration``.
 
 .. tip::
+    DomHMM first fits a Gaussian mixture model (GMM) to the lipid features. It then fits a Gaussian hidden Markov model (GHMM) to the time series of individual lipids to infer their order state in each frame.
+
+To initialize the GHMM with the state-specific means and covariance matrices from the GMM, we recommend ``hmm_kwargs={"init_params": "st", "params": "stmc"}``. With ``init_params="st"``, ``hmmlearn`` randomly initializes only the initial state probabilities and the transition matrix. The means and covariance matrices are initialized from the GMM. With ``params="stmc"``, all four sets of parameters are updated during fitting.
+
+After fitting, check that the GHMM means and covariances are consistent with the observed distributions of area per lipid (APL) and the tail order parameters (SCC). The diagnostic plot ``d.pdf`` can help you assess whether the fitted states are physically meaningful.
+
+.. tip::
     DomHMM is a fresh open source project. If you face any problems or bugs, you can refer it in issue pages of project's repository. We are looking forward to improve our project and support our users.
 
 .. tip::
-    In our tests, a Martini molecular dynamics simulation with 2000 frames with 720 lipids took around 25 to 30 minutes in Apple M2 chip.
+    In our tests, a MARTINI molecular dynamics simulation with 2000 frames with 720 lipids took around 25 to 30 minutes on a Apple M2 chip.
 
 .. tip::
     Simultaneously running more than one DomHMM analysis may cause deadlock due to core allocation logic of ``hmmlearn`` library.
