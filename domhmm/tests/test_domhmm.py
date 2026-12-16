@@ -203,8 +203,13 @@ class TestDomhmm:
             analysis.run(start=0, stop=5)
             assert len(analysis.results["Clustering"]["0"]) == 5
         """))
+        # The tests are not part of the installed package: make the script import domhmm (and domhmm.tests)
+        # from the same source tree as this test
+        source_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [source_root, env.get("PYTHONPATH")]))
         result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=600,
-                                check=False)
+                                check=False, env=env)
         assert result.returncode == 0, result.stderr[-3000:]
         # The script body ran exactly once, i.e. no worker process re-imported it
         assert marker.read_text().splitlines() == ["executed"]
