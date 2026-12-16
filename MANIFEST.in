@@ -4,4 +4,5 @@ include AUTHORS.md CHANGELOG.md CODE_OF_CONDUCT.md README.md
 include versioneer.py
 
 graft domhmm
+prune domhmm/tests
 global-exclude *.py[cod] __pycache__ *.so
