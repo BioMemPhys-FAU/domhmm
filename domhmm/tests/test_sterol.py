@@ -46,7 +46,8 @@ def test_asymmetric_sterol_flip_flop():
         28, dtype=float
     ).reshape(2, 7, 2)
 
-    # As in the real pipeline -> Train data for cholesterol within the leaflet is excluded
+    # As in the real pipeline, flat sterols located inside
+    # the membrane are excluded from model training.
     a.results.train[a.leaflet_assignment == -1] = np.nan
 
     # Copy original data for checking later if the pipeline modified the data unintended
@@ -160,13 +161,6 @@ def test_asymmetric_sterol_flip_flop():
     np.testing.assert_array_equal(
         a.results.train, original
     )
-
-
-
-from types import SimpleNamespace
-import pytest
-from domhmm.analysis import algorithms
-
 
 # Execute the same test for four different combinations of
 # sterol order parameters.
