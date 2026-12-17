@@ -551,6 +551,11 @@ class PropertyCalculation(LeafletAnalysisBase):
             Additional parameters for Hidden Markov Model
         n_repeats : int
             Number of independent fits
+        external_lengths : array-like or None
+            Lengths of individual observation sequences for
+            preprocessed two-dimensional training data.
+            Required to preserve trajectory boundaries when
+            invalid sterol observations have been removed.
 
         Returns
         -------
