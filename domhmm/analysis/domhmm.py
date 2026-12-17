@@ -306,17 +306,40 @@ class PropertyCalculation(LeafletAnalysisBase):
                     elif (assign == 1).all():
                         leaflet_train_residx[resname][1].append(idx[i])
                         leaflet_residx[resname][1].append(idx[i])
+
                     else:
-                        # If a residue is %80 of time belongs to a leaflet, accept it as residue of that leaflet
-                        lower_leaflet_percentage = len(np.nonzero(assign == 1)[0]) / len(assign)
+                        # Determine the fraction of frames spent in the lower leaflet.
+                        lower_leaflet_percentage = np.mean(assign == 1)
+                    
+                        # Include the phospholipid in HMM training only if it
+                        # spends at least 80% of the trajectory in one leaflet.
                         if lower_leaflet_percentage >= 0.8:
                             leaflet_train_residx[resname][1].append(idx[i])
+                    
                         elif lower_leaflet_percentage <= 0.2:
                             leaflet_train_residx[resname][0].append(idx[i])
+                    
+                        else:
+                            # Frequently flipping phospholipids are excluded from
+                            # model training, but remain available for prediction.
+                            log.warning(
+                                "Phospholipid %s (resid %s) spends less than 80%% "
+                                "of the analyzed trajectory in either leaflet "
+                                "(upper: %.1f%%, lower: %.1f%%). "
+                                "Excluding this lipid from GMM and HMM training.",
+                                resname,
+                                self.index_resid_map[idx[i]],
+                                100 * (1 - lower_leaflet_percentage),
+                                100 * lower_leaflet_percentage,
+                            )
+                    
+                        # For prediction, assign the phospholipid to the leaflet
+                        # in which it spends the majority of the trajectory.
                         if lower_leaflet_percentage > 0.5:
                             leaflet_residx[resname][1].append(idx[i])
                         else:
                             leaflet_residx[resname][0].append(idx[i])
+            
             self.leaflet_residx = leaflet_residx
             # Prepare rest of train data for each residue
             for resname, tails in self.tails.items():
@@ -635,6 +658,19 @@ class PropertyCalculation(LeafletAnalysisBase):
         # Ensure that all observations are covered by the sequences.
         if lengths is not None:
             assert sum(lengths) == len(X)
+
+        # Check whether consecutive valid observations are available.
+        # Individual sequences of length one are allowed, but at least
+        # one sequence must contain two or more consecutive observations
+        # to estimate the transition probabilities.
+        if lengths is not None and max(lengths) < 2:
+            if "t" in hmm_kwargs.get("params", "stmc"):
+                raise ValueError(
+                    "Cannot estimate HMM transition probabilities: "
+                    "all valid observation sequences contain only one frame. "
+                    "Please check your leaflet assignment and trajectory "
+                    "sampling frequency."
+                )
 
         # The HMM fitting is started multiple times from different starting conditions
         # Initialize the best score with minus infinity
