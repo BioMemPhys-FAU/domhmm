@@ -168,7 +168,7 @@ class TestHelpers:
         assert sorted(sorted(cluster) for cluster in clusters) == [[11, 12], [14]]
 
 
-    def test_pack_valid_sequences():
+    def test_pack_valid_sequences(self):
     
         # Two lipid trajectories, each containing eight frames
         # and two structural features.
