@@ -479,7 +479,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                             hmm_data, lengths, _ = helpers.pack_valid_sequences( hmm_data )
 
                         hmm = self.fit_hmm(data=hmm_data, gmm=gmm, hmm_kwargs=hmm_kwargs,
-                                           n_repeats=self.n_init_hmm)
+                                           n_repeats=self.n_init_hmm, external_lengths=lengths)
                         temp_dict[leaflet] = hmm
                     else:
                         temp_dict[leaflet] = None
@@ -714,19 +714,22 @@ class PropertyCalculation(LeafletAnalysisBase):
                 for leaflet in range(2):
                     idx = self.leaflet_residx[resname][leaflet]
                     data = self.results.train[idx][:, :, [0, 1 + self.max_tail_len + i]]
-                    shape = data.shape
+
                     hmm = self.results['HMM'][resname][leaflet]
+
                     if hmm is not None:
-                        # Changing APL NaN to 200 for disordered prediction
-                        mask_flats = np.isnan(data[:, :, 0])
-                        # Just assign 0 to all NaNs and change prediction to 0 (disordered) later
-                        data = np.nan_to_num(data, nan=0)
-                        
+                    
+                        # Preserve the original NaN values.
+                        # The helper splits the trajectory into contiguous
+                        # valid sequences and assigns invalid observations
+                        # a disordered state (0).
                         prediction = helpers.predict_sterol_states(data, hmm)
-                        
+                    
                         temp_array.append([idx, prediction])
+                    
                     else:
                         temp_array.append(None)
+
 
                 # Leaflet checks in case lipid is only in one leaflet
                 if temp_array[0] is None:
