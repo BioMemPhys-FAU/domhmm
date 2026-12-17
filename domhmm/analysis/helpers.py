@@ -330,3 +330,34 @@ def pack_valid_sequences(data):
     X = data[valid]
 
     return X, lengths, valid
+
+def predict_sterol_states(data, hmm):
+    """
+    Predict sterol order states while preserving individual
+    contiguous observation sequences.
+    """
+
+    # Remove invalid observations and determine the lengths
+    # of all uninterrupted valid trajectory segments.
+    X, lengths, valid = pack_valid_sequences(data)
+
+    # Initialize the prediction array with disordered states.
+    # Invalid sterol observations (i.e., sterol lying flat in the membrane) retain the label 0.
+    prediction = np.zeros(data.shape[:2], dtype=int)
+
+    # Decode valid observations only.
+    if len(X) > 0:
+
+        # Viterbi decoding is performed independently
+        # for each contiguous trajectory segment.
+        states = hmm.predict(X, lengths=lengths)
+
+        # Ensure that state 1 corresponds to the Gaussian
+        # distribution with the lower mean area per lipid.
+        states = hmm_diff_checker(hmm.means_, states)
+
+        # Restore predictions at their original lipid
+        # and trajectory-frame indices.
+        prediction[valid] = states
+
+    return prediction
