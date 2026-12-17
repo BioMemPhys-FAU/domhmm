@@ -350,7 +350,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                 upper_leaflet_data = self.results.train[residx[0]][:, :, 0:len(tails) + 1]
                 lower_leaflet_data = self.results.train[residx[1]][:, :, 0:len(tails) + 1]
                 self.results.train_data_per_type[resname][1] = [upper_leaflet_data, lower_leaflet_data]
-                self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
+                self.results.train_data_per_type[resname][2] = self.leaflet_assignment[resid_dict[resname]]
             
             for i, (resname, _) in enumerate(self.sterol_tails_selection.items()):
             
@@ -764,6 +764,16 @@ class PropertyCalculation(LeafletAnalysisBase):
                     data = self.results.train[idx][:, :, 0:len(tails) + 1]
                     shape = data.shape
                     hmm = self.results['HMM'][resname][leaflet]
+
+                    # A leaflet-specific HMM is required if phospholipids
+                    # have been assigned to this leaflet for prediction.
+                    if hmm is None and len(idx) > 0:
+                        raise ValueError(
+                            f"No HMM available for {resname} in leaflet {leaflet}. "
+                            "No phospholipids fulfilled the 80% training criterion."
+                        )
+
+                    
                     if hmm is not None:
                         lengths = np.repeat(shape[1], shape[0])
                         prediction = hmm.predict(data.reshape(-1, shape[2]), lengths=lengths).reshape(shape[0],
