@@ -309,3 +309,21 @@ def test_recovers_hidden_states_on_unseen_lipids(analysis):
         f"HMM accuracy ({hmm_accuracy:.1%}) did not exceed "
         f"GMM accuracy ({gmm_accuracy:.1%})."
     )
+
+
+@pytest.mark.parametrize("params", ["st", "stmc"])
+def test_hmm_rejects_all_singleton_sequences(analysis, params):
+    data = np.ones((4, 2))
+
+    # Four independent observations provide no information
+    # about transitions between consecutive hidden states.
+    with pytest.raises(
+        ValueError, match="only one frame"
+    ):
+        analysis.fit_hmm(
+            data,
+            gmm=None,
+            hmm_kwargs={"params": params},
+            n_repeats=1,
+            external_lengths=[1, 1, 1, 1],
+        )

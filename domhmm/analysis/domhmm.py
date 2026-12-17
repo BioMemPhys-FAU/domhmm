@@ -86,7 +86,8 @@ class PropertyCalculation(LeafletAnalysisBase):
             idx = helpers.get_residue_idx(self.resids_index_map, np.unique(tail.resids))
             # Check s_cc < -0.25 mark as NaN in training data and return indexes of these lipids
             flat_scc = np.where(s_cc < -0.25)[0]
-            flat_sterol_idx = idx[flat_scc]
+            # Accumulate indices of flat sterols across all sterol species.
+            flat_sterol_idx.extend(idx[flat_scc])
             s_cc[flat_scc] = None
             self.results.train[idx, self.index, 1 + self.max_tail_len + i] = s_cc
         return flat_sterol_idx
@@ -290,6 +291,11 @@ class PropertyCalculation(LeafletAnalysisBase):
             leaflet_train_residx = {}
             # Save each residues indexes with respect to leaflet assignment
             for resname, idx in resid_dict.items():
+            
+                # Sterols are handled separately using their
+                # frame-wise leaflet assignments.
+                if resname in self.sterol_heads:
+                    continue
                 leaflet_assign = self.leaflet_assignment[idx]
                 leaflet_train_residx[resname] = {0: [], 1: []}
                 leaflet_residx[resname] = {0: [], 1: []}
@@ -300,17 +306,40 @@ class PropertyCalculation(LeafletAnalysisBase):
                     elif (assign == 1).all():
                         leaflet_train_residx[resname][1].append(idx[i])
                         leaflet_residx[resname][1].append(idx[i])
+
                     else:
-                        # If a residue is %80 of time belongs to a leaflet, accept it as residue of that leaflet
-                        lower_leaflet_percentage = len(np.nonzero(assign == 1)[0]) / len(assign)
+                        # Determine the fraction of frames spent in the lower leaflet.
+                        lower_leaflet_percentage = np.mean(assign == 1)
+                    
+                        # Include the phospholipid in HMM training only if it
+                        # spends at least 80% of the trajectory in one leaflet.
                         if lower_leaflet_percentage >= 0.8:
                             leaflet_train_residx[resname][1].append(idx[i])
+                    
                         elif lower_leaflet_percentage <= 0.2:
                             leaflet_train_residx[resname][0].append(idx[i])
+                    
+                        else:
+                            # Frequently flipping phospholipids are excluded from
+                            # model training, but remain available for prediction.
+                            log.warning(
+                                "Phospholipid %s (resid %s) spends less than 80%% "
+                                "of the analyzed trajectory in either leaflet "
+                                "(upper: %.1f%%, lower: %.1f%%). "
+                                "Excluding this lipid from GMM and HMM training.",
+                                resname,
+                                self.index_resid_map[idx[i]],
+                                100 * (1 - lower_leaflet_percentage),
+                                100 * lower_leaflet_percentage,
+                            )
+                    
+                        # For prediction, assign the phospholipid to the leaflet
+                        # in which it spends the majority of the trajectory.
                         if lower_leaflet_percentage > 0.5:
                             leaflet_residx[resname][1].append(idx[i])
                         else:
                             leaflet_residx[resname][0].append(idx[i])
+            
             self.leaflet_residx = leaflet_residx
             # Prepare rest of train data for each residue
             for resname, tails in self.tails.items():
@@ -321,18 +350,50 @@ class PropertyCalculation(LeafletAnalysisBase):
                 upper_leaflet_data = self.results.train[residx[0]][:, :, 0:len(tails) + 1]
                 lower_leaflet_data = self.results.train[residx[1]][:, :, 0:len(tails) + 1]
                 self.results.train_data_per_type[resname][1] = [upper_leaflet_data, lower_leaflet_data]
-                self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
-
+                self.results.train_data_per_type[resname][2] = self.leaflet_assignment[resid_dict[resname]]
+            
             for i, (resname, _) in enumerate(self.sterol_tails_selection.items()):
+            
                 rsn_ids = self.residue_ids[resname]
+            
+                # Retrieve the indices of all sterols of this type.
+                idx = helpers.get_residue_idx(
+                    self.resids_index_map, rsn_ids
+                )
+            
+                # Retrieve APL and Scc for all sterols and frames.
+                data = self.results.train[idx][:, :, [
+                    0, 1 + self.max_tail_len + i
+                ]]
+            
+                # Retrieve the frame-wise leaflet assignment.
+                leaflet_assign = self.leaflet_assignment[idx]
+            
+                leaflet_data = []
+            
+                for leaflet in range(2):
+            
+                    # Create an independent copy for each leaflet.
+                    current_data = data.copy()
+            
+                    # Exclude observations belonging to the other
+                    # leaflet or to neither leaflet (flat sterols).
+                    current_data[leaflet_assign != leaflet] = np.nan
+            
+                    # Remove sterols without any valid observations
+                    # in the current leaflet.
+                    valid = np.isfinite(current_data).all(axis=-1)
+                    current_data = current_data[valid.any(axis=1)]
+            
+                    leaflet_data.append(current_data)
+            
+                # Store leaflet-specific training data.
                 self.results.train_data_per_type[resname][0] = rsn_ids
-                idx = helpers.get_residue_idx(self.resids_index_map, rsn_ids)
-                # Select columns of area per lipid and sterol's scc parameter
-                residx = leaflet_train_residx[resname]
-                upper_leaflet_data = self.results.train[residx[0]][:, :, [0, 1 + self.max_tail_len + i]]
-                lower_leaflet_data = self.results.train[residx[1]][:, :, [0, 1 + self.max_tail_len + i]]
-                self.results.train_data_per_type[resname][1] = [upper_leaflet_data, lower_leaflet_data]
-                self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
+                self.results.train_data_per_type[resname][1] = leaflet_data
+                self.results.train_data_per_type[resname][2] = leaflet_assign
+
+
+        
         else:
             # For symmetric membranes, models will be trained for each residue type
             for resname, tails in self.tails.items():
@@ -397,20 +458,71 @@ class PropertyCalculation(LeafletAnalysisBase):
                         features = gmm_data.shape[2]
                         # Remove NaN values from training data if it is sterol
                         if res in self.sterol_heads.keys():
-                            gmm_data = gmm_data[~np.isnan(gmm_data)]
-                        gmm = mixture.GaussianMixture(n_components=2, **self._seeded_kwargs(gmm_kwargs)).fit(
-                            gmm_data.reshape(-1, features))
+
+                            # Exclude an entire observation if at least one of its
+                            # structural features is invalid.
+                            #
+                            # This preserves the association between APL and Scc
+                            # belonging to the same lipid at the same time step.
+
+                            valid = np.isfinite(gmm_data).all(axis=-1)
+
+                            gmm_data = gmm_data[valid]
+
+                        # Concatenate all valid observations.
+                        X = gmm_data.reshape(-1, features)
+                        
+                        # At least two observations are required to fit
+                        # a Gaussian mixture model with two components.
+                        if len(X) < 2:
+                            raise ValueError(
+                                f"Cannot train GMM for {res} in leaflet {leaflet}: "
+                                f"only {len(X)} valid observations available. "
+                                "At least two valid observations are required."
+                            )
+                        
+                        gmm = mixture.GaussianMixture(
+                            n_components=2,
+                            **self._seeded_kwargs(gmm_kwargs)
+                        ).fit(X)
+                        
                         temp_dict[leaflet] = gmm
+                    
                     log.info("Leaflet %s, %s Gaussian Mixture Model is trained.", leaflet, res)
                 self.results["GMM"][res] = temp_dict
             else:
                 gmm_data = data[1]
                 features = gmm_data.shape[2]
                 if res in self.sterol_heads.keys():
-                    gmm_data = gmm_data[~np.isnan(gmm_data)]
-                gmm = mixture.GaussianMixture(n_components=2, **self._seeded_kwargs(gmm_kwargs)).fit(
-                    gmm_data.reshape(-1, features))
+                    # Exclude an entire observation if at least one of its
+                    # structural features is invalid.
+                    #
+                    # This preserves the association between APL and Scc
+                    # belonging to the same lipid at the same time step.
+
+                    valid = np.isfinite(gmm_data).all(axis=-1)
+
+                    gmm_data = gmm_data[valid]
+
+                # Concatenate all valid observations.
+                X = gmm_data.reshape(-1, features)
+                
+                # Ensure sufficient observations for two Gaussian components.
+                if len(X) < 2:
+                    raise ValueError(
+                        f"Cannot train GMM for {res}: "
+                        f"only {len(X)} valid observations available. "
+                        "At least two valid observations are required."
+                    )
+                
+                gmm = mixture.GaussianMixture(
+                    n_components=2,
+                    **self._seeded_kwargs(gmm_kwargs)
+                ).fit(X)
+                
                 self.results["GMM"][res] = gmm
+
+                
                 log.info("%s Gaussian Mixture Model is trained.", res)
 
         # Check for convergence
@@ -434,8 +546,16 @@ class PropertyCalculation(LeafletAnalysisBase):
         hmm_kwargs : dict
             Additional parameters for hmmlearn.hmm.GaussianHMM
         """
+
+
+        
         # Iterate over each residue and implement gaussian-hidden markov model
         for resname, data in self.results.train_data_per_type.items():
+
+            # By default, fit_hmm determines sequence lengths from
+            # the original 3D lipid trajectories.
+            lengths = None
+            
             if self.asymmetric_membrane:
                 temp_dict = {}
                 for leaflet in range(2):
@@ -444,11 +564,14 @@ class PropertyCalculation(LeafletAnalysisBase):
                         hmm_data = data[1][leaflet]
                         # Remove NaN values from training data if it is sterol
                         if resname in self.sterol_heads.keys():
-                            features = hmm_data.shape[2]
-                            hmm_data = hmm_data[~np.isnan(hmm_data)].reshape(-1, features)
+
+                            # Sterols can lay flat inside the membrane and are excluded from the training data, however
+                            # this can lead to gaps in the trajectory of the sterols. pack_valid_sequences creates for each valid sequence
+                            # ( consecutive frames with finite values ) a data set 
+                            hmm_data, lengths, _ = helpers.pack_valid_sequences( hmm_data )
 
                         hmm = self.fit_hmm(data=hmm_data, gmm=gmm, hmm_kwargs=hmm_kwargs,
-                                           n_repeats=self.n_init_hmm)
+                                           n_repeats=self.n_init_hmm, external_lengths=lengths)
                         temp_dict[leaflet] = hmm
                     else:
                         temp_dict[leaflet] = None
@@ -457,10 +580,15 @@ class PropertyCalculation(LeafletAnalysisBase):
             else:
                 hmm_data = data[1]
                 if resname in self.sterol_heads.keys():
-                    features = hmm_data.shape[2]
-                    hmm_data = hmm_data[~np.isnan(hmm_data)].reshape(-1, features)
+
+                    # Sterols can lay flat inside the membrane and are excluded from the training data, however
+                    # this can lead to gaps in the trajectory of the sterols. pack_valid_sequences creates for each valid sequence
+                    # ( consecutive frames with finite values ) a data set 
+                    
+                    hmm_data, lengths, _ = helpers.pack_valid_sequences( hmm_data )
+                
                 hmm = self.fit_hmm(data=hmm_data, gmm=self.results["GMM"][resname], hmm_kwargs=hmm_kwargs,
-                                   n_repeats=self.n_init_hmm)
+                                   n_repeats=self.n_init_hmm, external_lengths = lengths)
                 self.results["HMM"][resname] = hmm
                 log.info("%s Gaussian Hidden Markov Model is trained.", resname)
         if self.result_plots:
@@ -501,7 +629,7 @@ class PropertyCalculation(LeafletAnalysisBase):
                                               hmm_model=hmm_trained,
                                               pdf=gmm_pdf)
 
-    def fit_hmm(self, data, gmm, hmm_kwargs, n_repeats=10):
+    def fit_hmm(self, data, gmm, hmm_kwargs, n_repeats=10, external_lengths=None):
         """
         Fit several HMM models to the data and return the best one.
 
@@ -515,6 +643,11 @@ class PropertyCalculation(LeafletAnalysisBase):
             Additional parameters for Hidden Markov Model
         n_repeats : int
             Number of independent fits
+        external_lengths : array-like or None
+            Lengths of individual observation sequences for
+            preprocessed two-dimensional training data.
+            Required to preserve trajectory boundaries when
+            invalid sterol observations have been removed.
 
         Returns
         -------
@@ -536,11 +669,39 @@ class PropertyCalculation(LeafletAnalysisBase):
             # Ensures that there is for each lipid the number of frames specified
             assert np.all( lengths == n_frames)
             
-        else:
+        # For 2D data, the observations have already been concatenated.
+        # Preserve the externally supplied sequence lengths.
+        elif data.ndim == 2:
+        
             dim = data.shape[1]
-            lengths = None
+            lengths = external_lengths
+        
+        else:
+            raise ValueError("Expected 2D or 3D training data.")
+        
 
         X = data.reshape(-1, dim)
+
+        # Check whether valid training observations are available.
+        if len(X) == 0:
+            raise ValueError("No valid HMM training observations.")
+
+        # Ensure that all observations are covered by the sequences.
+        if lengths is not None:
+            assert sum(lengths) == len(X)
+
+        # Check whether consecutive valid observations are available.
+        # Individual sequences of length one are allowed, but at least
+        # one sequence must contain two or more consecutive observations
+        # to estimate the transition probabilities.
+        if lengths is not None and max(lengths) < 2:
+            if "t" in hmm_kwargs.get("params", "stmc"):
+                raise ValueError(
+                    "Cannot estimate HMM transition probabilities: "
+                    "all valid observation sequences contain only one frame. "
+                    "Please check your leaflet assignment and trajectory "
+                    "sampling frequency."
+                )
 
         # The HMM fitting is started multiple times from different starting conditions
         # Initialize the best score with minus infinity
@@ -634,6 +795,16 @@ class PropertyCalculation(LeafletAnalysisBase):
                     data = self.results.train[idx][:, :, 0:len(tails) + 1]
                     shape = data.shape
                     hmm = self.results['HMM'][resname][leaflet]
+
+                    # A leaflet-specific HMM is required if phospholipids
+                    # have been assigned to this leaflet for prediction.
+                    if hmm is None and len(idx) > 0:
+                        raise ValueError(
+                            f"No HMM available for {resname} in leaflet {leaflet}. "
+                            "No phospholipids fulfilled the 80% training criterion."
+                        )
+
+                    
                     if hmm is not None:
                         lengths = np.repeat(shape[1], shape[0])
                         prediction = hmm.predict(data.reshape(-1, shape[2]), lengths=lengths).reshape(shape[0],
@@ -657,58 +828,90 @@ class PropertyCalculation(LeafletAnalysisBase):
                 self.results['HMM_Pred'][resname] = result
 
             for i, (resname, _) in enumerate(self.sterol_tails_selection.items()):
-                temp_array = []
-                # Change Nan values from prediction data to 0
-                # Put 0 (disordered) state for NaN valued lipids
+            
+                rsn_ids = self.residue_ids[resname]
+            
+                idx = helpers.get_residue_idx(
+                    self.resids_index_map, rsn_ids
+                )
+            
+                # Retrieve structural properties for all sterols.
+                data = self.results.train[idx][:, :, [
+                    0, 1 + self.max_tail_len + i
+                ]]
+            
+                leaflet_assign = self.leaflet_assignment[idx]
+            
+                # Initialize all sterol states as disordered.
+                # Flat sterols retain the value 0.
+                prediction = np.zeros(data.shape[:2], dtype=int)
+            
                 for leaflet in range(2):
-                    idx = self.leaflet_residx[resname][leaflet]
-                    data = self.results.train[idx][:, :, [0, 1 + self.max_tail_len + i]]
-                    shape = data.shape
-                    hmm = self.results['HMM'][resname][leaflet]
-                    if hmm is not None:
-                        # Changing APL NaN to 200 for disordered prediction
-                        mask_flats = np.isnan(data[:, :, 0])
-                        # Just assign 0 to all NaNs and change prediction to 0 (disordered) later
-                        data = np.nan_to_num(data, nan=0)
-                        lengths = np.repeat(shape[1], shape[0])
-                        prediction = hmm.predict(data.reshape(-1, shape[2]), lengths=lengths).reshape(shape[0],
-                                                                                                      shape[1])
-                        prediction = helpers.hmm_diff_checker(hmm.means_, prediction)
-                        # Change flat sterol predictions to 0 (disordered)
-                        prediction[mask_flats] = 0
-                        temp_array.append([idx, prediction])
-                    else:
-                        temp_array.append(None)
+            
+                    # Retrieve the leaflet-specific GHMM.
+                    hmm = self.results["HMM"][resname][leaflet]
+            
+                    # Prepare observations belonging exclusively
+                    # to the current leaflet.
+                    current_data = data.copy()
+                    current_data[leaflet_assign != leaflet] = np.nan
+            
+                    # Identify valid observations in this leaflet.
+                    valid = np.isfinite(current_data).all(axis=-1)
+            
+                    # Skip leaflets without valid observations.
+                    if not valid.any():
+                        continue
+            
+                    # Valid observations require a trained model.
+                    if hmm is None:
+                        raise ValueError(
+                            f"No HMM available for {resname} "
+                            f"in leaflet {leaflet}."
+                        )
+            
+                    # Predict order states for contiguous sequences
+                    # using the corresponding leaflet-specific HMM.
+                    current_prediction = helpers.predict_sterol_states(
+                        current_data, hmm
+                    )
+            
+                    # Transfer only the predictions belonging to
+                    # the current leaflet into the final array.
+                    prediction[valid] = current_prediction[valid]
+            
+                self.results["HMM_Pred"][resname] = prediction
 
-                # Leaflet checks in case lipid is only in one leaflet
-                if temp_array[0] is None:
-                    idx = np.array(temp_array[1][0]).argsort()
-                    result = temp_array[1][1]
-                elif temp_array[1] is None:
-                    idx = np.array(temp_array[0][0]).argsort()
-                    result = temp_array[0][1]
-                else:
-                    idx = np.concatenate((temp_array[0][0], temp_array[1][0])).argsort()
-                    result = np.concatenate((temp_array[0][1], temp_array[1][1]))
-                result = result[idx]
-                self.results['HMM_Pred'][resname] = result
+        
         else:
             # Symmetric membrane case
             for resname, data in self.results.train_data_per_type.items():
                 predict_data = data[1]
-                shape = predict_data.shape
+                
                 hmm = self.results['HMM'][resname]
-                # Changing APL NaN to 200 for disordered prediction
-                mask_flats = np.isnan(predict_data[:, :, 0])
-                # Just assign 0 to all NaNs and change prediction to 0 (disordered) later
-                predict_data = np.nan_to_num(predict_data, nan=0)
-                # Lengths consists of number of frames and number of residues
-                lengths = np.repeat(shape[1], shape[0])
-                prediction = hmm.predict(predict_data.reshape(-1, shape[2]),
-                                         lengths=lengths).reshape(shape[0], shape[1])
-                prediction = helpers.hmm_diff_checker(hmm.means_, prediction)
-                # Change flat sterol predictions to 0 (disordered)
-                prediction[mask_flats] = 0
+
+                if resname in self.sterol_heads:
+
+                    prediction = helpers.predict_sterol_states(
+                        predict_data, hmm
+                    )
+                
+                else:
+                
+                    # Regular phospholipid prediction remains unchanged.
+                    shape = predict_data.shape
+                
+                    lengths = np.full(shape[0], shape[1], dtype=int)
+                
+                    prediction = hmm.predict(
+                        predict_data.reshape(-1, shape[2]),
+                        lengths=lengths,
+                    ).reshape(shape[0], shape[1])
+                
+                    prediction = helpers.hmm_diff_checker(
+                        hmm.means_, prediction
+                    )
+                    
                 # Save prediction result of each residue
                 self.results['HMM_Pred'][resname] = prediction
 

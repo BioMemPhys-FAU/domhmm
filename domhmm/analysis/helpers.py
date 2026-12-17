@@ -280,3 +280,84 @@ def process_frame_leaflet(args):
     ]
 
     return (j, frame_number, cluster_result)
+
+def pack_valid_sequences(data):
+    """
+    Remove invalid observations while preserving individual
+    contiguous lipid trajectories.
+
+    Parameters
+    ----------
+    data : np.ndarray
+        Array of shape (n_lipids, n_frames, n_features).
+
+    Returns
+    -------
+    X : np.ndarray
+        Valid observations concatenated into a 2D array.
+    lengths : list
+        Length of each contiguous sequence of valid observations.
+    valid : np.ndarray
+        Boolean mask indicating valid observations in the
+        original lipid trajectories.
+    """
+
+    # An observation is valid only if all its features are finite.
+    # Shape: (n_lipids, n_frames)
+    valid = np.isfinite(data).all(axis=-1)
+
+    lengths = []
+
+    # Treat each lipid trajectory independently.
+    for mask in valid:
+
+        # Add False at both ends of the trajectory to detect
+        # sequences that start or end at the trajectory boundaries.
+        padded = np.r_[False, mask, False]
+
+        # Find transitions between valid and invalid observations.
+        edges = np.flatnonzero(np.diff(padded))
+
+        # Even entries mark the beginning of valid sequences.
+        # Odd entries mark the end of valid sequences.
+        starts = edges[::2]
+        stops = edges[1::2]
+
+        # Store the length of each uninterrupted valid sequence.
+        lengths.extend((stops - starts).tolist())
+
+    # Concatenate all valid observations in lipid-major order.
+    X = data[valid]
+
+    return X, lengths, valid
+
+def predict_sterol_states(data, hmm):
+    """
+    Predict sterol order states while preserving individual
+    contiguous observation sequences.
+    """
+
+    # Remove invalid observations and determine the lengths
+    # of all uninterrupted valid trajectory segments.
+    X, lengths, valid = pack_valid_sequences(data)
+
+    # Initialize the prediction array with disordered states.
+    # Invalid sterol observations (i.e., sterol lying flat in the membrane) retain the label 0.
+    prediction = np.zeros(data.shape[:2], dtype=int)
+
+    # Decode valid observations only.
+    if len(X) > 0:
+
+        # Viterbi decoding is performed independently
+        # for each contiguous trajectory segment.
+        states = hmm.predict(X, lengths=lengths)
+
+        # Ensure that state 1 corresponds to the Gaussian
+        # distribution with the lower mean area per lipid.
+        states = hmm_diff_checker(hmm.means_, states)
+
+        # Restore predictions at their original lipid
+        # and trajectory-frame indices.
+        prediction[valid] = states
+
+    return prediction

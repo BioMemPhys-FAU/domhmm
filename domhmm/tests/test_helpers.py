@@ -166,3 +166,34 @@ class TestHelpers:
         assert leaflet == 1
         assert frame_number == 42
         assert sorted(sorted(cluster) for cluster in clusters) == [[11, 12], [14]]
+
+
+    def test_pack_valid_sequences(self):
+    
+        # Two lipid trajectories, each containing eight frames
+        # and two structural features.
+        data = np.ones((2, 8, 2))
+    
+        # Introduce one invalid observation in the first lipid.
+        data[0, 4, :] = np.nan
+    
+        # Introduce two consecutive invalid observations
+        # in the second lipid.
+        data[1, 3:5, :] = np.nan
+    
+        X, lengths, valid = helpers.pack_valid_sequences(data)
+    
+        # Independent contiguous sequences must be preserved.
+        assert lengths == [4, 3, 3, 3]
+    
+        # Three invalid observations have been removed.
+        assert X.shape == (13, 2)
+    
+        # The sequence lengths must cover all valid observations.
+        assert sum(lengths) == len(X)
+    
+        # The Boolean mask must preserve the observation indices.
+        np.testing.assert_array_equal(X, data[valid])
+    
+        # The resulting training data must contain no NaN values.
+        assert np.isfinite(X).all()
