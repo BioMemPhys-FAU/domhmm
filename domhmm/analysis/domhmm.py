@@ -86,7 +86,8 @@ class PropertyCalculation(LeafletAnalysisBase):
             idx = helpers.get_residue_idx(self.resids_index_map, np.unique(tail.resids))
             # Check s_cc < -0.25 mark as NaN in training data and return indexes of these lipids
             flat_scc = np.where(s_cc < -0.25)[0]
-            flat_sterol_idx = idx[flat_scc]
+            # Accumulate indices of flat sterols across all sterol species.
+            flat_sterol_idx.extend(idx[flat_scc])
             s_cc[flat_scc] = None
             self.results.train[idx, self.index, 1 + self.max_tail_len + i] = s_cc
         return flat_sterol_idx
