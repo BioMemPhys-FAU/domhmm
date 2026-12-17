@@ -290,6 +290,11 @@ class PropertyCalculation(LeafletAnalysisBase):
             leaflet_train_residx = {}
             # Save each residues indexes with respect to leaflet assignment
             for resname, idx in resid_dict.items():
+            
+                # Sterols are handled separately using their
+                # frame-wise leaflet assignments.
+                if resname in self.sterol_heads:
+                    continue
                 leaflet_assign = self.leaflet_assignment[idx]
                 leaflet_train_residx[resname] = {0: [], 1: []}
                 leaflet_residx[resname] = {0: [], 1: []}
@@ -322,17 +327,49 @@ class PropertyCalculation(LeafletAnalysisBase):
                 lower_leaflet_data = self.results.train[residx[1]][:, :, 0:len(tails) + 1]
                 self.results.train_data_per_type[resname][1] = [upper_leaflet_data, lower_leaflet_data]
                 self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
-
+            
             for i, (resname, _) in enumerate(self.sterol_tails_selection.items()):
+            
                 rsn_ids = self.residue_ids[resname]
+            
+                # Retrieve the indices of all sterols of this type.
+                idx = helpers.get_residue_idx(
+                    self.resids_index_map, rsn_ids
+                )
+            
+                # Retrieve APL and Scc for all sterols and frames.
+                data = self.results.train[idx][:, :, [
+                    0, 1 + self.max_tail_len + i
+                ]]
+            
+                # Retrieve the frame-wise leaflet assignment.
+                leaflet_assign = self.leaflet_assignment[idx]
+            
+                leaflet_data = []
+            
+                for leaflet in range(2):
+            
+                    # Create an independent copy for each leaflet.
+                    current_data = data.copy()
+            
+                    # Exclude observations belonging to the other
+                    # leaflet or to neither leaflet (flat sterols).
+                    current_data[leaflet_assign != leaflet] = np.nan
+            
+                    # Remove sterols without any valid observations
+                    # in the current leaflet.
+                    valid = np.isfinite(current_data).all(axis=-1)
+                    current_data = current_data[valid.any(axis=1)]
+            
+                    leaflet_data.append(current_data)
+            
+                # Store leaflet-specific training data.
                 self.results.train_data_per_type[resname][0] = rsn_ids
-                idx = helpers.get_residue_idx(self.resids_index_map, rsn_ids)
-                # Select columns of area per lipid and sterol's scc parameter
-                residx = leaflet_train_residx[resname]
-                upper_leaflet_data = self.results.train[residx[0]][:, :, [0, 1 + self.max_tail_len + i]]
-                lower_leaflet_data = self.results.train[residx[1]][:, :, [0, 1 + self.max_tail_len + i]]
-                self.results.train_data_per_type[resname][1] = [upper_leaflet_data, lower_leaflet_data]
-                self.results.train_data_per_type[resname][2] = self.leaflet_assignment[idx]
+                self.results.train_data_per_type[resname][1] = leaflet_data
+                self.results.train_data_per_type[resname][2] = leaflet_assign
+
+
+        
         else:
             # For symmetric membranes, models will be trained for each residue type
             for resname, tails in self.tails.items():
@@ -713,41 +750,61 @@ class PropertyCalculation(LeafletAnalysisBase):
                 self.results['HMM_Pred'][resname] = result
 
             for i, (resname, _) in enumerate(self.sterol_tails_selection.items()):
-                temp_array = []
-                # Change Nan values from prediction data to 0
-                # Put 0 (disordered) state for NaN valued lipids
+            
+                rsn_ids = self.residue_ids[resname]
+            
+                idx = helpers.get_residue_idx(
+                    self.resids_index_map, rsn_ids
+                )
+            
+                # Retrieve structural properties for all sterols.
+                data = self.results.train[idx][:, :, [
+                    0, 1 + self.max_tail_len + i
+                ]]
+            
+                leaflet_assign = self.leaflet_assignment[idx]
+            
+                # Initialize all sterol states as disordered.
+                # Flat sterols retain the value 0.
+                prediction = np.zeros(data.shape[:2], dtype=int)
+            
                 for leaflet in range(2):
-                    idx = self.leaflet_residx[resname][leaflet]
-                    data = self.results.train[idx][:, :, [0, 1 + self.max_tail_len + i]]
+            
+                    # Retrieve the leaflet-specific GHMM.
+                    hmm = self.results["HMM"][resname][leaflet]
+            
+                    # Prepare observations belonging exclusively
+                    # to the current leaflet.
+                    current_data = data.copy()
+                    current_data[leaflet_assign != leaflet] = np.nan
+            
+                    # Identify valid observations in this leaflet.
+                    valid = np.isfinite(current_data).all(axis=-1)
+            
+                    # Skip leaflets without valid observations.
+                    if not valid.any():
+                        continue
+            
+                    # Valid observations require a trained model.
+                    if hmm is None:
+                        raise ValueError(
+                            f"No HMM available for {resname} "
+                            f"in leaflet {leaflet}."
+                        )
+            
+                    # Predict order states for contiguous sequences
+                    # using the corresponding leaflet-specific HMM.
+                    current_prediction = helpers.predict_sterol_states(
+                        current_data, hmm
+                    )
+            
+                    # Transfer only the predictions belonging to
+                    # the current leaflet into the final array.
+                    prediction[valid] = current_prediction[valid]
+            
+                self.results["HMM_Pred"][resname] = prediction
 
-                    hmm = self.results['HMM'][resname][leaflet]
-
-                    if hmm is not None:
-                    
-                        # Preserve the original NaN values.
-                        # The helper splits the trajectory into contiguous
-                        # valid sequences and assigns invalid observations
-                        # a disordered state (0).
-                        prediction = helpers.predict_sterol_states(data, hmm)
-                    
-                        temp_array.append([idx, prediction])
-                    
-                    else:
-                        temp_array.append(None)
-
-
-                # Leaflet checks in case lipid is only in one leaflet
-                if temp_array[0] is None:
-                    idx = np.array(temp_array[1][0]).argsort()
-                    result = temp_array[1][1]
-                elif temp_array[1] is None:
-                    idx = np.array(temp_array[0][0]).argsort()
-                    result = temp_array[0][1]
-                else:
-                    idx = np.concatenate((temp_array[0][0], temp_array[1][0])).argsort()
-                    result = np.concatenate((temp_array[0][1], temp_array[1][1]))
-                result = result[idx]
-                self.results['HMM_Pred'][resname] = result
+        
         else:
             # Symmetric membrane case
             for resname, data in self.results.train_data_per_type.items():
