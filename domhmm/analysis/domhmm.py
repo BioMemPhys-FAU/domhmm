@@ -468,10 +468,26 @@ class PropertyCalculation(LeafletAnalysisBase):
                             valid = np.isfinite(gmm_data).all(axis=-1)
 
                             gmm_data = gmm_data[valid]
+
+                        # Concatenate all valid observations.
+                        X = gmm_data.reshape(-1, features)
                         
-                        gmm = mixture.GaussianMixture(n_components=2, **self._seeded_kwargs(gmm_kwargs)).fit(
-                            gmm_data.reshape(-1, features))
+                        # At least two observations are required to fit
+                        # a Gaussian mixture model with two components.
+                        if len(X) < 2:
+                            raise ValueError(
+                                f"Cannot train GMM for {res} in leaflet {leaflet}: "
+                                f"only {len(X)} valid observations available. "
+                                "At least two valid observations are required."
+                            )
+                        
+                        gmm = mixture.GaussianMixture(
+                            n_components=2,
+                            **self._seeded_kwargs(gmm_kwargs)
+                        ).fit(X)
+                        
                         temp_dict[leaflet] = gmm
+                    
                     log.info("Leaflet %s, %s Gaussian Mixture Model is trained.", leaflet, res)
                 self.results["GMM"][res] = temp_dict
             else:
@@ -488,10 +504,25 @@ class PropertyCalculation(LeafletAnalysisBase):
 
                     gmm_data = gmm_data[valid]
 
-
-                gmm = mixture.GaussianMixture(n_components=2, **self._seeded_kwargs(gmm_kwargs)).fit(
-                    gmm_data.reshape(-1, features))
+                # Concatenate all valid observations.
+                X = gmm_data.reshape(-1, features)
+                
+                # Ensure sufficient observations for two Gaussian components.
+                if len(X) < 2:
+                    raise ValueError(
+                        f"Cannot train GMM for {res}: "
+                        f"only {len(X)} valid observations available. "
+                        "At least two valid observations are required."
+                    )
+                
+                gmm = mixture.GaussianMixture(
+                    n_components=2,
+                    **self._seeded_kwargs(gmm_kwargs)
+                ).fit(X)
+                
                 self.results["GMM"][res] = gmm
+
+                
                 log.info("%s Gaussian Mixture Model is trained.", res)
 
         # Check for convergence
