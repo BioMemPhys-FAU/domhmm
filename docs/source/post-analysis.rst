@@ -272,37 +272,48 @@ with one color per label: a continuous color scale over many labels makes small 
 Loading the PDB and the trajectory colors all frames by the values of the first frame. To color every frame by its own
 values, the values file can be loaded into the viewer (pseudo-atom files):
 
-* **PyMOL** (``run domhmm_pymol.py``): the atoms are recolored whenever the frame changes.
+* **PyMOL** (``run domhmm_pymol.py``): the atoms are recolored whenever the displayed frame changes. You can replace domains.pdb and domains.xtc with a matching PDB/XTC pair containing whole lipids. The XTC must contain exactly the frames analyzed by DomHMM, in the same order, so the domain assignments match the displayed frames.
 
   .. code-block:: python
 
-      from pymol import cmd, stored
-
-      cmd.load("domains.pdb", "domains")
-      cmd.load_traj("domains.xtc", "domains")
-      cmd.hide("everything")
-      cmd.show("spheres", "domains")                   # "domains and chain U": upper leaflet only
-
-      stored.values = [[float(x) for x in line.split()]
-                       for line in open("domains_values.txt") if not line.startswith("#")]
-      palette = ["red", "blue", "green", "orange", "magenta", "cyan", "yellow", "purple", "salmon", "lime"]
-
-      def domhmm_color(state):
-          stored.frame = stored.values[int(state) - 1]
-          cmd.alter("domains", "b = stored.frame[index - 1]")
-          cmd.color("grey70", "domains")                # 0: not in an ordered domain
-          for label in set(stored.frame):
-              if label > 0:
-                  cmd.color(palette[int(label) % len(palette)], f"domains and b > {label - 0.5} and b < {label + 0.5}")
-
-      cmd.extend("domhmm_color", domhmm_color)
-      cmd.mset(f"1 -{len(stored.values)}")
-      for state in range(1, len(stored.values) + 1):
-          cmd.mdo(state, f"domhmm_color {state}")
+    from pymol import cmd
+    
+    with open("domains_values.txt") as f:
+        lines = f.read().splitlines()
+    
+    # The header gives the residue ID of each label column.
+    resids = next(line.split()[2:] for line in lines if line.startswith("# resids:"))
+    labels = [list(map(int, line.split()))
+              for line in lines if line.strip() and not line.startswith("#")]
+    
+    cmd.set("retain_order", 1)  # Keep the PDB atom order for the XTC.
+    cmd.load("domains.pdb", "membrane") 
+    cmd.load_traj("domains.xtc", "membrane", state=1, image=0)
+    if cmd.count_states("membrane") != len(labels):
+        raise ValueError("The trajectory and label file have different frame counts.")
+    
+    lipids = "membrane and resi " + "+".join(resids)
+    cmd.hide("everything", "membrane")
+    cmd.show("sticks", f"({lipids}) and not hydro")
+    palette = ["blue", "orange", "green", "magenta", "cyan", "yellow"]
+    
+    def color_domains(frame):
+        row = labels[int(frame) - 1]  # PyMOL frames start at 1.
+        cmd.color("grey70", lipids)   # Label 0: outside ordered domains.
+        for label in sorted(set(row) - {0}):
+            members = "+".join(r for r, value in zip(resids, row) if value == label)
+            cmd.color(palette[(label - 1) % len(palette)], f"membrane and resi {members}")
+    
+    cmd.extend("color_domains", color_domains)
+    cmd.mset(f"1 -{len(labels)}")
+    for frame in range(1, len(labels) + 1):
+        cmd.mdo(frame, f"color_domains {frame}")
+    color_domains(1)
 
   Both leaflets can be compared next to each other in the same top view (e.g. for the registration of domains) by
   shifting a copy of the lower leaflet by one box length (``cmd.create("lower", "domains and chain L", 0, 0)``,
   ``cmd.translate([cmd.get_symmetry("domains")[0] + 20, 0, 0], "lower", state=0, camera=0)``).
+
 
 * **VMD** (``vmd -e domhmm_values.tcl``): the values are copied into the time-dependent ``user`` field. Color with
   *Coloring Method → Trajectory → User → User*; *Update color every frame* (``mol colupdate``) must be ticked.
