@@ -189,6 +189,8 @@ Interval (in analysed frames) at which the leaflet assignment of all lipids and 
 
 If phospholipids may undergo flip-flop in your simulation, use ``lipid_leaflet_rate=1`` to follow them in every analysed frame. This has little cost: one LeafletFinder call took 5 ms for a Martini membrane with 720 lipids and 7 ms for an atomistic membrane with 1168 lipids (128k atoms). This adds 5 to 9 ms per frame. For the Martini membrane, this was about 1 % of the run time of the full analysis, which is dominated by the model training and the clustering.
 
+For asymmetric membranes, additional limitations apply to the training and classification of phospholipids undergoing leaflet exchange (see :doc:`limitations`).
+
 * ``sterol_leaflet_rate``
 
 Interval (in analysed frames) at which the leaflet assignment of sterols is updated, based on the minimum distance of each sterol head group to the head groups of each leaflet. It must be a positive integer. In the default option, it is equal to 1 which means the sterol leaflet assignment is updated in every analysed frame to capture flip-flops. With ``sterol_leaflet_rate=5``, it is updated every 5th analysed frame and kept in between.
