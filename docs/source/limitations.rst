@@ -69,6 +69,24 @@ Leaflet assignment
 * **Sterols lying flat in the membrane.** Sterols with :math:`S_{CC} < -0.25` are considered to lie flat between the
   leaflets. In such frames they are excluded from the area per lipid calculation, their properties are set to ``NaN``,
   and their leaflet assignment is set to ``-1``.
+* **Phospholipid flip-flop in asymmetric membranes.**
+  In asymmetric analysis mode, non-sterol lipids contribute
+  their complete trajectories to the training of the
+  leaflet-specific GMM and GHMM if they reside in the
+  corresponding leaflet for at least 80% of the analyzed
+  frames. Lipids that do not meet this criterion are
+  excluded from model training, and a warning is issued.
+  Their order states can still be predicted using the
+  model of the leaflet in which they spend most of the
+  analyzed trajectory. In the case of equal residence
+  times, the upper-leaflet model is used.
+
+  Consequently, updating the leaflet assignment in every
+  frame (``lipid_leaflet_rate=1``) tracks changes in
+  leaflet membership but does not switch the GHMM used
+  to classify an individual non-sterol lipid. Frequent
+  phospholipid flip-flop may therefore complicate the
+  interpretation of leaflet-specific classifications.
 
 Transmembrane proteins
 ----------------------
